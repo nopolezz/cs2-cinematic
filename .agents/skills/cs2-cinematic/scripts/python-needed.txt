@@ -1,0 +1,2 @@
+没有找到 64 位 Python 3.10 或更新版本。没有安装或修改任何程序。
+请在解压目录双击 Install.cmd，同意后会在本项目创建独立 Python 3.12。也可以告诉 Codex 现有 python.exe 的位置。

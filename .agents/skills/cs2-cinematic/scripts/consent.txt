@@ -1,0 +1,4 @@
+是否补齐 CS2 剪辑缺少的依赖？
+仅在需要时下载 Python（NuGet）、FFmpeg（Gyan）、HLAE（advancedfx）和 Demo 解析库（PyPI）。完整下载约 240 MB，建议预留 2 GiB 以上。
+使用本项目 .local 目录。不会修改系统 PATH、启动游戏或覆盖现有安装。
+输入 Y 继续，N 取消。

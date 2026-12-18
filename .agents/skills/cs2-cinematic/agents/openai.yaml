@@ -1,0 +1,4 @@
+interface:
+  display_name: "CS2 Cinematic"
+  short_description: "学习 CS2 参考片，设计分镜与卡面，终版确认后离线采集并精修 120 fps 集锦"
+  default_prompt: "使用 $cs2-cinematic 根据我的 Demo、回合和击杀描述定位高光，先给分镜、运镜和入场设计，等我反馈后再出详细终版。"
