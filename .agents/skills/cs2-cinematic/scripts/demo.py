@@ -13,6 +13,7 @@ HERE=Path(__file__).resolve().parent
 if __name__=="__main__":
     sys.path.insert(0,str(HERE))
 import setup_env as setup
+import demo_source
 from demo_index import clean,inspect_demo,need
 from capture_plan import build
 from plan_view import index_page,plan_page
@@ -27,12 +28,17 @@ def arguments(argv):
     p.add_argument("--at",help="提示时间，不裁掉其他事件")
     p.add_argument("--start",help="仅选此时间前后 10 秒，或搭配 --end 选择区间")
     p.add_argument("--end")
+    p.add_argument("--replay",nargs=2,type=int,metavar=("FIRST","LAST"),
+                   help="按所选时段内的击杀序号生成连续第一人称和高位回看候选，从 1 开始，至少两杀")
+    p.add_argument("--flight-after",type=int,metavar="K",
+                   help="在第 K 杀到下一次交火之间生成离身、跟随和归位候选，从 1 开始")
     p.add_argument("--mode",choices=["elapsed","left","plant","demo"],default="elapsed")
     p.add_argument("--interactive",action="store_true")
     p.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
     args=p.parse_args(argv)
     if not args.interactive and (any([args.player is not None,args.round is not None,args.at,args.start,
-                                     args.end,args.card,args.freeze_tick is not None]) and
+                                     args.end,args.card,args.freeze_tick is not None,
+                                     args.replay is not None,args.flight_after is not None]) and
                                  not (args.player and args.round)):
         p.error("生成计划需同时给出 --player 和 --round。")
     return args
@@ -73,12 +79,15 @@ def run_one(path,args,local):
             query=meta["roster"][int(name)-1]["id"]
             number=int(input("第几回合 > ").strip())
             card=input("卡面 ID，默认使用选手昵称 > ").strip()
+    if args.replay is not None or args.flight_after is not None:
+        need(query and number is not None,"选用回放或穿梭需要指定选手和回合。")
     plan=None
     if query and number is not None:
         plan=build(parser,meta,number,query,freeze=args.freeze_tick,card=card,at=args.at,
-                   start=args.start,end=args.end,mode=args.mode)
+                   start=args.start,end=args.end,mode=args.mode,replay=args.replay,flight_after=args.flight_after)
     after=path.stat()
     need((after.st_size,after.st_mtime_ns)==(stat.st_size,stat.st_mtime_ns),"Demo 在解析期间发生变化，未保存计划。")
+    demo_source.remember(local,meta["sha256"],path)
     dest=save(local,meta,plan)
     if plan:
         print(f'{plan["player"]["name"]}　第 {number} 回合　{len(plan["kills"])} 杀　'

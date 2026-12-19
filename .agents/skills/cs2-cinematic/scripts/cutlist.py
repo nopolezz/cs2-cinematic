@@ -129,10 +129,16 @@ def desired(shot,has,shots,sources=None):
     return a,b
 
 
-def assemble(plan,sources):
+def assemble(plan,sources,rhythm=None,board=None):
     require(plan["schema"]=="cs2-capture-plan/1" and plan["tick_rate"]==RATE,
             "仅支持 64 Tick 录制计划。")
     shots=plan["shots"]
+    if board is not None:
+        import post
+        require(rhythm is not None, "分镜后期不支持旧版拉伸。")
+        shots=post.decisions(plan,board)
+        sources={s["id"]:sources[s["id"]] for s in shots
+                 if s["edit_choice"]["level"]!="optional" and sources.get(s["id"])}
     kills=[k["tick"] for k in plan["kills"]]
     has=lambda s: bool(sources.get(s["id"]))
     available=[s for s in shots if has(s)]
@@ -147,23 +153,32 @@ def assemble(plan,sources):
         if not has(s):
             skip.append([sid,"未导入"])
             continue
-        if kind=="pov" and not s.get("kill_ticks") and any(
+        if board is None and kind=="pov" and not s.get("kill_ticks") and any(
             x["kind"] in ("objective","finish") and x["event_tick"]==t for x in available):
             skip.append([sid,"拆包节点已选用第三人称"])
             continue
-        if kind=="objective" and any(x["kind"]=="finish" and x["event_tick"]==t for x in available):
+        if board is None and kind=="objective" and any(x["kind"]=="finish" and x["event_tick"]==t for x in available):
             skip.append([sid,"结尾已选用面部特写"])
             continue
         hits=s.get("kill_ticks",[])
-        if kind=="shoulder":
+        if board is not None:
+            hits=(s["edit_choice"]["protection"] or {}).get("ticks",[])
+        elif kind=="shoulder":
             hits=[k for p in shots if p.get("kill_ticks") and p["event_tick"]==t and not has(p)
                   for k in p["kill_ticks"]]
         a,b=desired(s,has,shots,sources)
+        if board is not None and hits and kind=="shoulder":
+            b=max(b,s["edit_choice"]["protection"]["interval"][1]+1)
+        a,b=s.get("edit_in",a),s.get("edit_out",b)
         for item in sources[sid]:
             rate=item["fps"]
             origin=item["origin"]
             require(rate in (240,480) and isinstance(item["usable"],int),"需要 240/480 fps 的原始素材。")
             lo,hi=item.get("lo",a),item.get("hi",b)
+            if "edit_in" in s:
+                lo=max(lo,s["edit_in"])
+            if "edit_out" in s:
+                hi=min(hi,s["edit_out"])
             require(math.isfinite(lo) and math.isfinite(hi) and math.isfinite(origin),"无效的素材时间。")
             first=max(0,round((lo-origin)*rate/RATE))
             end=min(item["usable"],round((hi-origin)*rate/RATE))
@@ -181,6 +196,14 @@ def assemble(plan,sources):
                 require(not any(k in ownership for k in hits),"同一击杀被重复编排。")
             targets=hits or ([t] if kind in ("ally_fall","flash_low") and start<=t<stop else [])
             marks=[(k-start)*rate/RATE for k in targets]
+            if rhythm is not None:
+                # Collect all selected shots before solving the shared clock.
+                clips.append(dict(shot=sid,kind=kind,title=s["title"],source=item["label"],
+                             origin=origin,first=first,count=n0,fps=rate,lo=start,hi=stop,
+                             hits=hits,moments=dict.fromkeys(map(str,targets)),
+                             path=item["path"],legacy="lo" in item))
+                ownership.update(dict.fromkeys(hits))
+                continue
             edges=speed_curve(n0,rate,kind,marks,bool(hits) or kind=="flash_low")
             n=len(edges)-1
             moments={str(k):min(n-1,max(0,bisect_right(edges,m)-1)) for k,m in zip(targets,marks)}
@@ -193,6 +216,11 @@ def assemble(plan,sources):
             cursor+=n
     missing=[k for k in kills if k not in ownership]
     require(not missing,"以下击杀缺少完整素材，未导出："+str(missing))
+    if rhythm is not None:
+        from sequence import reflow
+        if board is not None:
+            post.bind(clips,shots)
+        cursor,ownership=reflow(clips,rhythm)
     require(clips and cursor>0,"没有可用素材。")
     require(list(ownership)==kills,"击杀顺序或数量异常。")
     overlays=[]
@@ -212,10 +240,22 @@ def assemble(plan,sources):
             overlays.append(dict(kind="multikill",text=multi,start=approach["a"]+(approach["n"]-n)//2,n=n))
     if identity:
         start=identity[0]["a"]+3
-        n=min(226,(identity[0] if identity[0]["n"]>=120 else identity[-1])["b"]-start-3)
+        last=identity[0] if identity[0]["n"]>=120 else identity[-1]
+        if rhythm is not None:
+            last=next(x for x in reversed(identity) if x["sequence"]["id"]==identity[0]["sequence"]["id"])
+        n=min(226,last["b"]-start-3)
         if n>=96:
             overlays.append(dict(kind="card",text=plan["card"],start=start,n=n))
+    if board is not None:
+        overlays=post.overlays(board,clips,overlays,cursor)
     if len(overlays)>1:
         require(overlays[0]["start"]+overlays[0]["n"]<=overlays[1]["start"],"标题与卡面时间冲突。")
-    return dict(schema="cs2-edit/1",sha256=plan["sha256"],round=plan["round"],fps=FPS,shutter=270,
+    report=dict(schema="cs2-edit/1",sha256=plan["sha256"],round=plan["round"],fps=FPS,shutter=270,
                 frames=cursor,seconds=cursor/FPS,kills=ownership,skipped=skip,overlays=overlays,clips=clips)
+    if rhythm is not None:
+        report["rhythm"]=rhythm.summary(clips)
+    if board is not None:
+        report["storyboard"]={k:board[k] for k in ("version","digest","mode","graphics")}
+        angles=sorted({c["post"].get("shutter",270) for c in clips})
+        report["shutter"]=angles[0] if len(angles)==1 else "per-shot"
+    return report

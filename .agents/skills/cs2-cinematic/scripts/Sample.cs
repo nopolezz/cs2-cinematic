@@ -14,9 +14,10 @@ unsafe class Sample {
  static bool pov;
  // Only --base needs CPU framing. The default GPU pass combines both transforms.
  static bool baseCamera;
- static byte[][] ring=Enumerable.Range(0,12).Select(i=>new byte[Size]).ToArray();
+ const int Slots=16;
+ static byte[][] ring=Enumerable.Range(0,Slots).Select(i=>new byte[Size]).ToArray();
  static byte[] blend=new byte[Size],dst=new byte[Size];
- static int[] wt=new int[12];
+ static int[] wt=new int[Slots];
  static byte[][] lut=new byte[3][];
  static double Clamp(double t){return Math.Max(0,Math.Min(1,t));}
  static double S(double t){t=Clamp(t);return t*t*(3-2*t);}
@@ -52,8 +53,8 @@ unsafe class Sample {
   }
  }
  static void Integrate(int first,int count){
-  if(count==1){Buffer.BlockCopy(ring[first%12],0,blend,0,Size);return;}
-  byte[] a=ring[first%12],b=ring[(first+1)%12],c=ring[(first+2)%12],d=ring[(first+3)%12];
+  if(count==1){Buffer.BlockCopy(ring[first%Slots],0,blend,0,Size);return;}
+  byte[] a=ring[first%Slots],b=ring[(first+1)%Slots],c=ring[(first+2)%Slots],d=ring[(first+3)%Slots];
   int wa=wt[0],wb=wt[1],wc=wt[2],wd=wt[3];
   Parallel.For(0,24,k=>{
     int lo=k*(Size/24),hi=lo+Size/24;
@@ -61,7 +62,7 @@ unsafe class Sample {
      if(count==2)for(int j=lo;j<hi;j++)o[j]=(byte)((x[j]*wa+y[j]*wb+128)>>8);
      else if(count==3)for(int j=lo;j<hi;j++)o[j]=(byte)((x[j]*wa+y[j]*wb+z[j]*wc+128)>>8);
      else if(count==4)for(int j=lo;j<hi;j++)o[j]=(byte)((x[j]*wa+y[j]*wb+z[j]*wc+w[j]*wd+128)>>8);
-     else for(int j=lo;j<hi;j++){int s=128;for(int m=0;m<count;m++)s+=ring[(first+m)%12][j]*wt[m];o[j]=(byte)(s>>8);}
+     else for(int j=lo;j<hi;j++){int s=128;for(int m=0;m<count;m++)s+=ring[(first+m)%Slots][j]*wt[m];o[j]=(byte)(s>>8);}
     }
   });
  }
@@ -150,7 +151,12 @@ unsafe class Sample {
    pop=int.Parse(args[1]);
    bool basic=args.Length>3 && args[3]=="--base";
    baseCamera=basic && !pov;
-   beats=args.Skip(basic?4:3).Select(x=>int.Parse(x)).ToArray();
+   int nextArg=basic?4:3, shutter=270;
+   if(args.Length>nextArg && args[nextArg].StartsWith("--shutter="))
+     shutter=int.Parse(args[nextArg++].Substring(10),CultureInfo.InvariantCulture);
+   if(shutter<180 || shutter>360)throw new Exception("shutter");
+   double pad=(360-shutter)/720.0;
+   beats=args.Skip(nextArg).Select(x=>int.Parse(x)).ToArray();
    double[] edge=File.ReadAllLines(args[2]).Select(s=>double.Parse(s,CultureInfo.InvariantCulture)).ToArray();
    if(edge.Length<2 || edge[0]!=0)throw new Exception("Missing clock");
    for(int j=1;j<edge.Length;j++)if(!(edge[j]-edge[j-1]>=.99999 && edge[j]-edge[j-1]<14))throw new Exception("Frame interval");
@@ -158,11 +164,11 @@ unsafe class Sample {
    Stream input=Console.OpenStandardInput(),output=Console.OpenStandardOutput();
    int read=-1;
    for(int n=0;n<frames;n++){
-     double w=edge[n+1]-edge[n],a=edge[n]+.125*w,b=edge[n+1]-.125*w;
+     double w=edge[n+1]-edge[n],a=edge[n]+pad*w,b=edge[n+1]-pad*w;
      int first=(int)Math.Floor(a),last=(int)Math.Ceiling(b)-1;
-     if(last-first>=12)throw new Exception("interval");
+     if(last-first>=Slots)throw new Exception("interval");
      while(read<last){
-       byte[] frame=ring[++read%12];
+       byte[] frame=ring[++read%Slots];
        for(int pos=0;pos<Size;){int k=input.Read(frame,pos,Size-pos);if(k==0)throw new EndOfStreamException();pos+=k;}
      }
      int sum=0;
@@ -173,5 +179,7 @@ unsafe class Sample {
      Integrate(first,last-first+1);Finish(n);output.Write(dst,0,Size);
    }
    input.CopyTo(Stream.Null);output.Flush();
+   File.WriteAllText(args[2]+".sample",String.Format(CultureInfo.InvariantCulture,
+       "{0} {1} {2}",frames,shutter,read+1));
  }
 }

@@ -1,7 +1,8 @@
 """Generate data only. No console scripts, game launch, capture or filesystem access."""
 from __future__ import annotations
 import math
-from demo_index import RoundTrack, clean, enemy_kill, need, opponent, select_player, select_round
+from itertools import accumulate
+from demo_index import UTIL, RoundTrack, clean, enemy_kill, need, opponent, select_player, select_round
 
 def actor(e):
     return e.get("actor",{}).get("id")
@@ -107,7 +108,36 @@ CAMERAS={
  "pov":(None,None,"原生准星和击杀信息，命中前后保持连续")
 }
 
-def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,end=None,mode="elapsed"):
+def coverage_groups(kills,track,replay,flight_after):
+    """A replay never gets kill ownership. Its original POV is one continuous shot."""
+    groups=cluster(kills,track,.48)
+    borders=list(accumulate(map(len,groups),initial=0))
+    if replay is not None:
+        need(isinstance(replay,(tuple,list)) and len(replay)==2 and all(type(x) is int for x in replay)
+             and 1<=replay[0]<replay[1]<=len(kills),"回放需指定至少两次连续击杀，序号从 1 开始。")
+        a,b=replay[0]-1,replay[1]
+        need(a in borders and b in borders,"回放不能切断连杀组，请包含完整连杀。")
+        groups[borders.index(a):borders.index(b)]=[kills[a:b]]
+    if flight_after is not None:
+        need(type(flight_after) is int and 1<=flight_after<len(kills),"穿梭起点必须有下一次击杀，序号从 1 开始。")
+        need(flight_after in borders and not (replay and replay[0]<=flight_after<replay[1]),
+             "穿梭不能切断连杀组或连续回放区间。")
+    return groups
+
+def next_fire(parser,pid,start,stop):
+    # The ordinary event index only keeps grenade throws, not the gunfire we need here.
+    if not hasattr(parser,"parse_event"):
+        return stop
+    shots=parser.parse_event("weapon_fire")
+    for r in shots.itertuples():
+        if start<=r.tick<stop and str(r.user_steamid)==pid:
+            weapon=clean(r.weapon).removeprefix("weapon_")
+            if weapon not in UTIL and not weapon.startswith(("knife","bayonet")):
+                stop=int(r.tick)
+    return stop
+
+def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,end=None,mode="elapsed",
+          replay=None,flight_after=None):
     row=select_round(meta,number,freeze)
     person=select_player(meta,player)
     pid=person["id"]
@@ -146,9 +176,10 @@ def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,e
     shots=[]
     def shift(tick,dt):
         return min(hi,max(lo,track.at(track.time(tick)+dt)))
-    def add(kind,title,tick,target,before,after,*,through=None,focus=None,point=None,priority="B",fps=240,**extra):
+    def add(kind,title,tick,target,before,after,*,through=None,focus=None,point=None,priority="B",fps=240,
+            window=None,participants=(),**extra):
         stop=tick if through is None else through
-        begin,finish=shift(tick,-before),shift(stop,after)
+        begin,finish=window or (shift(tick,-before),shift(stop,after))
         if finish<=begin:
             notes.append(title+" 没有足够时长，未生成镜头。")
             return
@@ -156,13 +187,16 @@ def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,e
             notes.append(title+" 缺少可跟踪身份，已跳过。")
             return
         fov,height,direction=CAMERAS[kind]
-        subjects=list(dict.fromkeys(x for x in [target,focus] if x))
+        subjects=list(dict.fromkeys(x for x in [target,*participants,focus] if x))
         samples=[]
         keyframes=sorted({begin,tick,stop,finish,*(track.at(track.time(begin)+(track.time(finish)-track.time(begin))*j/4) for j in (1,2,3))})
         if kind!="pov":
             # Sample movement independently of the three suggested camera keys.
             stride=max(6,math.ceil((finish-begin)/180))
             keyframes=sorted(set(keyframes).union(range(begin,finish,stride)))
+        if extra.get("coverage"):
+            need(finish-begin+1<=60*track.rate,"单条素材超过 60 秒，请缩短回放或穿梭区间。")
+            keyframes=range(begin,finish+1)
         for key in subjects:
             points=[s for t in keyframes if (s:=track.sample(key,t)) is not None]
             if points:
@@ -177,6 +211,7 @@ def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,e
                       "target":target,"focus":focus,"point":point,"fps":fps,"event_tick":tick,
                       "in_tick":begin,"out_tick":finish,"camera":{"fov_hint":fov,"height_hint":height,
                       "direction":direction,"keys":keys,"check_visibility":kind!="pov"},"tracks":samples,**extra})
+        return shots[-1]
     # Build the edit beats separately from acquisition. Repeated POV beats can share one source.
     if clutch:
         t=clutch["tick"]
@@ -245,14 +280,25 @@ def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,e
         t=utility["tick"]
         if any(abs(track.time(k["tick"])-track.time(t))<=3 for k in kills) or (not kills and (start or at)):
             add("utility","道具作用区域",t,pid,.85,1.12,point=utility.get("position"))
-    for i,group in enumerate(cluster(kills,track,.48)):
+    flight=None
+    groups=coverage_groups(kills,track,replay,flight_after)
+    if flight_after is not None:
+        previous_hit=kills[flight_after-1]["tick"]
+        next_hit=kills[flight_after]["tick"]
+        takeoff=shift(previous_hit,.64)
+        landing=shift(next_fire(parser,pid,takeoff,next_hit),-1.17)
+        need(track.time(landing)-track.time(takeoff)>=3.5,
+             "两次交火之间的空间不足，预留归位和预瞄后穿梭至少需要 3.5 秒。")
+        flight=(takeoff,landing)
+    for i,group in enumerate(groups):
         first_hit,last_hit=group[0]["tick"],group[-1]["tick"]
         ticks=[k["tick"] for k in group]
         indices=[j+1 for j,e in enumerate(kills) if e["tick"] in ticks]
         label="、".join(map(str,indices))
         if i==0:
             add("shoulder","越肩交火备选",first_hit,pid,1.85,.75,focus=actor(group[0]),fps=480)
-        if len(group)>1:
+        is_replay=replay is not None and indices[0]==replay[0]
+        if len(group)>1 and not is_replay:
             runner=actor(group[-1])
             ta=shift(first_hit,-1.22)
             tb=shift(first_hit,-.18)
@@ -261,8 +307,37 @@ def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,e
             if displacement is not None and displacement>45:
                 add("runner","后一个对手进入枪线",ta,runner,.22,0,through=tb,focus=pid,
                     displacement_xy=displacement,before_hit=ticks[0])
-        add("pov","第 "+label+" 杀 · 连续第一人称",first_hit,pid,1.5,1.0,through=last_hit,
+        lead_time=3 if is_replay and i==0 else 1.5
+        bounds=None
+        if flight and indices[0]==flight_after+1:
+            bounds=(min(shift(first_hit,-1.5),landing),shift(last_hit,1.))
+        add("pov","第 "+label+" 杀 · 连续第一人称",first_hit,pid,lead_time,1.0,through=last_hit,window=bounds,
             priority="A",fps=480,kill_ticks=ticks,protect_cut=[shift(first_hit,-.13),shift(last_hit,.24)])
+        if is_replay:
+            people=[actor(e) for e in group]
+            replay_end=shift(last_hit,.33)-1 if flight and indices[-1]==flight_after else shift(last_hit,.62)
+            shot=add("reverse","高空斜俯回看 · 第 "+label+" 杀",last_hit,pid,0,0,
+                     window=(shift(first_hit,-.61),max(last_hit,replay_end)),focus=people[-1],
+                     participants=people,coverage="replay",replay_ticks=ticks)
+            need(shot and all(any(part["id"]==who and any(p["alive"] and 0<t-p["tick"]<=6
+                 for p in part["points"]) for part in shot["tracks"]) for who,t in zip(people,ticks)),
+                 "回放缺少命中前的对手轨迹。")
+            cam=shot["camera"]
+            cam.update(fov_hint=78,height_hint=320,direction="高位斜俯，主角与依次倒下的对手同框，待锁定机位")
+            cam["keys"]=camera_keys("reverse",shot["tracks"],pid,people[-1],None,320,
+                                    shot["in_tick"],shot["out_tick"])
+        if flight and indices[-1]==flight_after:
+            if is_replay:
+                bridge=add("pov","离身前第一人称衔接",takeoff-1,pid,0,0,window=(replay_end+1,takeoff-1),
+                           fps=480,coverage="bridge",flight_after=flight_after)
+                need(bridge,"缺少离身前第一人称衔接。")
+            rival=actor(kills[flight_after])
+            shot=add("rotate","离身追敌再归位",(takeoff+landing)//2,pid,0,0,window=flight,
+                     focus=rival,fps=480,coverage="flight",flight_after=flight_after)
+            need(shot and len(shot["tracks"])==2 and all(p["points"][0]["tick"]==takeoff and
+                 p["points"][-1]["tick"]==landing and p["points"][0]["alive"] and p["points"][-1]["alive"]
+                 for p in shot["tracks"]),"穿梭两端缺少主角或对手的存活轨迹。")
+            shot["camera"]["direction"]="预留完整离身、会合、跟随、归位区间，待锁定路线"
     for e in objectives:
         t=e["tick"]
         kind=e["kind"]
@@ -296,6 +371,13 @@ def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,e
     takes=[]
     for s in sorted(shots,key=lambda x:(x["priority"],x["in_tick"])):
         a,b=shift(s["in_tick"],-.6),shift(s["out_tick"],.6)
+        if s.get("coverage")=="bridge":
+            # A POV bridge is already covered by the preceding kill's primary capture.
+            src=next(v for v in takes if v["kind"]=="pov" and
+                     v["start_tick"]<=s["in_tick"] and v["end_tick"]>=s["out_tick"])
+            src["shots"].append(s["id"])
+            s["source"]=src["id"]
+            continue
         previous=takes[-1] if takes else None
         if previous and previous["kind"]==s["kind"]=="pov" and track.time(a)-track.time(previous["end_tick"])<=1.5:
             previous["end_tick"]=max(b,previous["end_tick"])
@@ -305,6 +387,9 @@ def build(parser,meta,number,player,*,freeze=None,card=None,at=None,start=None,e
                           "target":s["target"],"shots":[s["id"]],"fps":s["fps"],"start_tick":a,"end_tick":b})
         s["source"]=takes[-1]["id"]
     for v in takes:
+        if replay is not None or flight is not None:
+            need(v["end_tick"]-v["start_tick"]+1<=60*track.rate,
+                 "单条素材超过 60 秒，请缩短回放或穿梭区间。")
         v["seconds"]=round(track.time(v["end_tick"])-track.time(v["start_tick"]),4)
         v["pre_roll_tick"]=max(first,track.at(track.time(v["start_tick"])-2))
         need(v["seconds"]>0,"时钟异常，录制区间长度为零。")

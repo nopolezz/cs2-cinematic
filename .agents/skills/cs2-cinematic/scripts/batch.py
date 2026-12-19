@@ -16,6 +16,8 @@ import capture
 import config_guard as guard
 from config_guard import require
 import director
+import camera_motion
+import storyboard
 import navmesh
 import probes
 import setup_env as setup
@@ -26,7 +28,14 @@ def read(p):
     return json.loads(p.read_text(encoding="utf-8-sig"))
 
 
-def prepare(plan,ids,floor,cameras=()):
+def prepare(plan,ids,floor,cameras=(),board=None):
+    decisions={}
+    if board is not None:
+        storyboard.check(plan,board)
+        require(not cameras,"不能同时指定分镜和外部机位，请先修订分镜。")
+        decisions={x["id"]:x for x in board["shots"]}
+        if ids is None:
+            ids=list(dict.fromkeys(x["source"] for x in board["shots"] if x["level"]!="optional"))
     overrides={}
     for cam in cameras:
         sid=cam["shot"]
@@ -46,7 +55,17 @@ def prepare(plan,ids,floor,cameras=()):
         if base["keys"]:
             cam=overrides.pop(shot["id"],None)
             custom=capture.job(plan,selection,cam)["keys"] if cam is not None else None
-            ranked=director.rank(shot,floor,custom)
+            if board is not None:
+                choice=decisions[shot["id"]]
+                ranked=camera_motion.rank(shot,choice,floor,plan["sha256"])
+                item["title"]=choice["purpose"]
+                item["motion"]=dict(shot=shot["id"],level=choice["level"],action=choice["action"],
+                                    movement=choice["movement"],locks=choice["locks"],
+                                    explicit="camera" in choice,event=shot["event_tick"])
+                if ranked["selected"]["params"]["move"]=="two_shot" or shot["kind"]=="flash_low":
+                    item["motion"]["point"]=shot.get("point")
+            else:
+                ranked=director.rank(shot,floor,custom)
             override=dict(sha256=plan["sha256"],shot=shot["id"],keys=ranked["selected"]["keys"])
             item.update(camera=ranked,override=override,job=capture.job(plan,selection,override),
                         span=[shot["in_tick"],shot["out_tick"]])
@@ -68,6 +87,18 @@ def size(jobs,demosize):
 def save(folder,report):
     setup.commit(folder/"batch.json",json.dumps(report,indent=2,ensure_ascii=False,allow_nan=False))
     setup.commit(folder/"index.html",page(report))
+
+def finish_warnings(local,cfg):
+    """Test the same GPU path as rendering. Capture remains usable on a separate machine."""
+    issues=[]
+    if not probes.compiler():
+        issues.append("缺少 64 位 .NET Framework 4.x 编译器 csc.exe")
+    try:
+        exe=setup.python_for(local,cfg)
+        probes.run([exe,"-I","-B","-X","utf8",HERE/"finish.py","--check"],timeout=60)
+    except (OSError,ValueError,subprocess.SubprocessError):
+        issues.append("OpenCL 精修预检失败，请核对显卡驱动和项目解析环境中的 NumPy")
+    return issues
 
 
 def verify_result(folder,entry,digest):
@@ -144,6 +175,7 @@ def main(argv=None):
     p.add_argument("--record",action="store_true",help="显式授权后仅采集列出的条目")
     p.add_argument("--resume",help="复核旧批次，跳过完成项")
     p.add_argument("--camera",action="append",type=Path,default=[],help="指定一个机位文件，可重复传入")
+    p.add_argument("--storyboard",type=Path,help="使用本次 B 模式分镜与运镜参数，默认仅离线规划")
     args=p.parse_args(argv)
     require(not args.record or args.select,"实录必须逐项列出用户已授权的编号。")
     local=setup.owned(setup.ROOT)
@@ -154,10 +186,14 @@ def main(argv=None):
     require(args.demo.suffix.lower()==".dem" and capture.fingerprint(args.demo)==plan["sha256"],
             "原始 Demo 与计划指纹不匹配。")
     floor,msg=navmesh.load(paths["cs2"],plan["map"])
-    jobs=prepare(plan,args.select,floor,[read(f) for f in args.camera])
+    board=storyboard.read(args.storyboard) if args.storyboard else None
+    jobs=prepare(plan,args.select,floor,[read(f) for f in args.camera],board)
     report=dict(schema="cs2-batch/1",signature=signature(plan,jobs),sha256=plan["sha256"],
                 map=plan["map"],round=plan["round"],navigation=msg,jobs=jobs,
                 estimate=size(jobs,args.demo.stat().st_size),live=args.record)
+    if board is not None:
+        report["storyboard"]=dict(version=board["version"],digest=board["digest"])
+        report["signature"]=storyboard.digest([report["signature"],board["digest"]])
     root=guard.plain(local,"batches")
     root.mkdir(exist_ok=True)
     if args.resume:
@@ -171,6 +207,10 @@ def main(argv=None):
                 cam=dict(entry["override"],keys=choice["keys"])
                 guard.durable_new(folder/(entry["id"]+"-"+str(i)+".json"),guard.encoded(cam))
     save(folder,report)
+    if board is not None and not args.record:
+        import projection_run,clearance_run
+        clearance_run.save(folder,clearance_run.preview(plan,board,jobs,floor,msg))
+        projection_run.save_json(folder/"projection-design.json",projection_run.design(plan,board,jobs))
     todo=[x for x in jobs if x["state"]!="done"]
     print("批次",folder/"index.html",flush=True)
     print(msg,len(jobs),"条，待处理",len(todo),"条，需预留约",
@@ -186,6 +226,11 @@ def main(argv=None):
     for item in todo:
         task=argparse.Namespace(plan=args.plan,demo=args.demo,shot=item["id"],camera=None,record=False)
         capture.capture(task,override=item["override"],expected=(report["sha256"],item["job"]),account=account)
+    if board is not None:
+        report["finish_warnings"]=finish_warnings(local,cfg)
+        if report["finish_warnings"]:
+            print("注意　本机当前无法按分镜精修导出。"+"。".join(report["finish_warnings"])+
+                  "。仍可采集原片，未切换到基础版。",flush=True)
     execute(args,folder,report,profile,account)
     print("已完成",sum(x["state"]=="done" for x in jobs),"条。")
     return 0

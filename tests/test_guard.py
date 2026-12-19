@@ -71,6 +71,24 @@ class ConfigProtection(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.guard.recover(token)
 
+    def test_launch_digest_with_second_apps_tree(self):
+        def section(name, content):
+            body = b"\n".join(b"\t"+line for line in content.splitlines())
+            return b'"'+name+b'"\n{\n'+body+b'\n}\n'
+        game = section(b"730", b'"LaunchOptions" "-test"')
+        other = section(b"apps", section(b"730", b'"LastPlayed" "1"'))
+        def store(block):
+            settings = section(b"Software", section(b"Valve", section(b"Steam", section(b"apps", block))))
+            self.launch.write_bytes(section(b"UserLocalConfigStore", other+settings))
+        store(game)
+        self.assertEqual(g.launch_digest(self.base,"42"),g.sha(b"-test"))
+        store(game+game)
+        with self.assertRaises(ValueError):
+            g.launch_digest(self.base,"42")
+        store(section(b"123", b'"LaunchOptions" "-test"'))
+        with self.assertRaises(ValueError):
+            g.launch_digest(self.base,"42")
+
     def test_exception_unwinds(self):
         with self.assertRaisesRegex(RuntimeError,"render failed"):
             with self.guard.recording() as plan:

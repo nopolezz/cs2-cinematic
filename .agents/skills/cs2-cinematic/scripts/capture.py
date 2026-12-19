@@ -277,7 +277,15 @@ def capture(args,*,override=None,expected=None,account=None):
     require(media,message)
     profile=guard.Guard(paths["steam"],local,account)
     guard.game_closed()
-    require(not profile.status()["pending"],"有待恢复的配置，请先预览。")
+    require(not profile.pending.exists(),"有待恢复的配置，请先预览。")
+    try:
+        status=profile.status()
+    except (FileNotFoundError,ValueError):
+        found,hint=probes.cs2_profile(paths["steam"])
+        if not found:
+            raise ValueError(hint) from None
+        raise
+    require(not status["pending"],"有待恢复的配置，请先预览。")
     tag="CINE"+uuid.uuid4().hex[:12]
     folder=local/"takes"/(args.shot+"-"+tag)
     game_path(folder)

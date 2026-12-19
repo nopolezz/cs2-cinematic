@@ -16,6 +16,7 @@ import sys
 import numpy as np
 from cutlist import require
 from edit import info,save
+from finish import is_flight
 
 HERE=Path(__file__).resolve().parent
 
@@ -46,7 +47,7 @@ def compile_tools(work,names):
                 "/out:"+str(work/(name+".exe")),HERE/(name+".cs")],check=True,timeout=45)
 
 
-def plate(media,work,ic):
+def plate(media,work,ic,probe=False):
     i,c=ic
     ff=media/"ffmpeg.exe"
     clock=work/("%03d.txt"%i)
@@ -54,22 +55,42 @@ def plate(media,work,ic):
     src=Path(c["path"])/"video.mp4"
     require(re.fullmatch("[a-z_]{1,32}",c["kind"]),"镜头类型无效。")
     out=work/("%03d.mp4"%i)
-    opt=["-vf","delogo=x=1751:y=7:w=163:h=24"] if c["kind"]=="pov" else []
+    flight=is_flight(c["kind"],c.get("post"))
+    # The wider POV matches expose the same small replay label as first person.
+    opt=["-vf","delogo=x=1751:y=7:w=163:h=24"] if c["kind"]=="pov" or flight else []
     pre=[ff,"-v","error","-xerror","-ss",str(c["first"]/c["fps"]),"-threads","4","-i",src,
          "-frames:v",str(c["count"]),*opt,"-an","-pix_fmt","yuv420p","-f","rawvideo","-"]
     pop=next(iter(c["moments"].values()),-1) if c["kind"]=="flash_low" else -1
     impacts=[] if pop>=0 else [str(v) for v in c["moments"].values()]
     mode=[] if "focus" in c else ["--base"]
-    sampler=[work/"Sample.exe",c["kind"],str(pop),clock,*mode,*impacts]
+    shutter=c.get("post",{}).get("shutter",270)
+    sampler=[work/"Sample.exe",c["kind"],str(pop),clock,*mode,"--shutter="+str(shutter),*impacts]
     enc=[ff,"-v","error","-xerror","-f","rawvideo","-pix_fmt","yuv420p","-s","1920x1080",
          "-r","120","-i","-","-c:v","libx264","-threads","5","-qp","0","-preset","ultrafast",out]
     steps=[pre,sampler]
     if "focus" in c:
         data={key:c[key] for key in ("kind","n","focus","moments")}
-        steps.append([sys.executable,"-I","-B","-X","utf8",HERE/"finish.py",json.dumps(data)])
+        if flight:
+            data["flight"]=True
+        if probe:
+            data["probe"]=True
+        if "sequence" in c:
+            data.update(sequence=c["sequence"],vectors=c["rhythm"]["vectors"])
+        # A long turning shot can exceed the Windows command-line length.
+        params=work/("%03d.lens.json"%i)
+        params.write_text(json.dumps(data,allow_nan=False),encoding="utf-8")
+        steps.append([sys.executable,"-I","-B","-X","utf8",HERE/"finish.py","--params",params])
     pipeline([*steps,enc])
     require(int(info(media,out)[0]["nb_frames"])==c["n"],"中间素材帧数不匹配。")
+    measured,angle,consumed=map(int,Path(str(clock)+".sample").read_text(encoding="utf8").split())
+    require(measured==c["n"] and angle==shutter and 0<consumed<=c["count"],"采样记录与帧数或快门不一致。")
+    receipt=dict(sampled=measured,shutter=angle,read=consumed,frames=0,motion=[],probes=[])
+    if "focus" in c:
+        receipt.update(json.loads(Path(str(params)+".done").read_text(encoding="utf8")))
+        require(receipt["frames"]==c["n"] and receipt["motion"]==data.get("vectors",[]),
+                "实际精修或方向模糊处理记录不匹配。")
     print("已合成",i+1,c["shot"],c["n"],"帧",flush=True)
+    return receipt
 
 
 def proof(media,dest,report):
@@ -183,19 +204,28 @@ def stretch(inp,edges,n):
 
 def audio(media,work,report):
     chunks=[]
-    for i,c in enumerate(report["clips"]):
+    from native_audio import contiguous, group_track, duck_replays
+    native=report.get("rhythm",{}).get("audio")=="native-pcm"
+    groups=contiguous(report["clips"]) if native else [[c] for c in report["clips"]]
+    audit=[]
+    for i,group in enumerate(groups):
+        c=group[0]
         audio=Path(c["path"])/"audio.wav"
-        samples=round(c["count"]*48000/c["fps"])
+        samples=round(sum(v["count"] for v in group)*48000/c["fps"])
         pcm=sp.check_output([media/"ffmpeg.exe","-v","error","-xerror","-ss",str(c["first"]/c["fps"]),
                              "-i",audio,"-t",str(samples/48000),"-ar","48000","-ac","2","-f","f32le","-"],timeout=60)
         src=np.frombuffer(pcm,"<f4").reshape(-1,2)
         require(len(src)>0 and abs(len(src)-samples)<=7200,"原声时长与剪辑区间不一致。")
         if len(src)<samples:
             src=np.pad(src,((0,samples-len(src)),(0,0)))
-        edges=np.asarray(c["edges"])*48000/c["fps"]
-        part=stretch(src[:samples],edges,c["n"]*400).copy()
+        if native:
+            part,log=group_track(src[:samples],group,terminal=i==len(groups)-1)
+            audit.append(log)
+        else:
+            edges=np.asarray(c["edges"])*48000/c["fps"]
+            part=stretch(src[:samples],edges,c["n"]*400).copy()
         # Keep the signal continuous across neighbouring cuts from the same take.
-        previous=report["clips"][i-1] if i else None
+        previous=groups[i-1][-1] if i else None
         if previous and previous["path"]==c["path"] and previous["first"]+previous["count"]==c["first"]:
             pad=96
             before=chunks[-1][-pad:].copy()
@@ -210,8 +240,24 @@ def audio(media,work,report):
             if chunks:
                 chunks[-1][-160:]*=ramp[::-1]
         chunks.append(part)
+    if native:
+        duck_replays(groups,chunks,audit)
     track=np.concatenate(chunks)
+    if "storyboard" in report:
+        from native_audio import apply_levels, room_tone
+        def read_room(c,seconds,n):
+            pcm=sp.check_output([media/"ffmpeg.exe","-v","error","-xerror","-ss",str(seconds),
+                                 "-i",Path(c["path"])/"audio.wav","-t",str(n/48000),"-ar","48000",
+                                 "-ac","2","-f","f32le","-"],timeout=60)
+            return np.frombuffer(pcm,"<f4").reshape(-1,2)
+        if native:
+            room_tone(track,report["clips"],audit,read_room)
+        apply_levels(track,report["clips"],audit)
     release=min(len(track),11200)
+    if native:
+        last=max((row["start_frame"]*400+e["sound_sample"] for row in audit
+                  for e in row["events"]),default=-4800)
+        release=min(release,max(160,len(track)-last-4800))
     track[-release:]*=np.linspace(1,0,release)[:,None]
     peak=float(np.max(np.abs(track)))
     require(len(track)==report["frames"]*400 and peak>.0001,"音轨为空或不同步。")
@@ -219,19 +265,16 @@ def audio(media,work,report):
     with wave.open(str(work/"sound.wav"),"wb") as f:
         f.setparams((2,2,48000,0,"NONE",""))
         f.writeframes(np.rint(track*32767).astype("<i2").tobytes())
+    if native:
+        save(work/"sync.json",dict(sample_rate=48000,groups=audit,
+             note="按素材原点和 Demo 事件计算的音画时间映射，不含游戏引擎、录制和播放设备延迟。"))
 
 
-def combine(media,dest,work,report,args):
-    listing=work/"plates.ffconcat"
-    listing.write_text("ffconcat version 1.0\n"+"".join(
-        "file '%03d.mp4'\nduration %.10f\n"%(i,c["n"]/120) for i,c in enumerate(report["clips"])),encoding="ascii")
-    frames=report["frames"]
-    fade=min(30,report["clips"][-1]["n"]//4)
-    # Concat treats '#' in an absolute path as a URL fragment. Resolve in cwd.
-    inputs=["-f","concat","-safe","1","-i",listing.name,"-i","sound.wav"]
-    fx=[f"[0:v]settb=1/120,setpts=N,setsar=1,unsharp=5:5:0.30:3:3:0,fade=t=out:s={frames-fade}:n={max(1,fade-1)}[v0]"]
-    for i,entry in enumerate(report["overlays"]):
-        path=layer(media,work,entry,args)
+def overlays(media,work,entries,args,inputs,fx,first=2,offset=0):
+    for i,entry in enumerate(entries):
+        path=work/(entry["kind"]+".mov")
+        if not path.exists() or (entry["kind"]=="card" and args.card_layer):
+            path=layer(media,work,entry,args)
         inputs+=["-i",path]
         n,at=entry["n"],entry["start"]
         is_card=entry["kind"]=="card"
@@ -240,8 +283,9 @@ def combine(media,dest,work,report,args):
         if is_card and getattr(args,"phases",None):
             selector,source="",600
         # Rescale only the overlay time. Do not hold a title on top of later scenes.
-        fx.append(f"[{i+2}:v]{selector}settb=1/120,setpts=N*{n}/{source},fps=120,trim=end_frame={n},"
-                  f"format=rgba,gblur=sigma=.42:steps=2,colorchannelmixer=aa=.93,settb=1/120,setpts=N+{at}[t{i}]")
+        skip=max(0,offset-at)
+        fx.append(f"[{i+first}:v]{selector}settb=1/120,setpts=N*{n}/{source},fps=120,trim=start_frame={skip}:end_frame={n},"
+                  f"format=rgba,gblur=sigma=.42:steps=2,colorchannelmixer=aa=.93,settb=1/120,setpts=N+{max(0,at-offset)}[t{i}]")
         if is_card:
             fx.append(f"[v{i}][t{i}]overlay=0:808:eof_action=pass:repeatlast=0[v{i+1}]")
         else:
@@ -249,6 +293,15 @@ def combine(media,dest,work,report,args):
                        "[mask]colorchannelmixer=rr=0:gg=0:bb=0:aa=.62,gblur=sigma=10:steps=2[shade]",
                        f"[v{i}][shade]overlay=480:276:eof_action=pass:repeatlast=0[shadowed]",
                        f"[shadowed][txt]overlay=480:270:eof_action=pass:repeatlast=0[v{i+1}]"])
+def combine(media,dest,work,report,args,receipts):
+    listing=work/"plates.ffconcat"
+    listing.write_text("ffconcat version 1.0\n"+"".join(
+        "file '%03d.mp4'\nduration %.10f\n"%(i,c["n"]/120) for i,c in enumerate(report["clips"])),encoding="ascii")
+    frames=report["frames"]
+    fade=min(30,report["clips"][-1]["n"]//4)
+    inputs=["-f","concat","-safe","1","-i",listing.name,"-i","sound.wav"]
+    fx=[f"[0:v]settb=1/120,setpts=N,setsar=1,unsharp=5:5:0.30:3:3:0,fade=t=out:s={frames-fade}:n={max(1,fade-1)}[v0]"]
+    overlays(media,work,report["overlays"],args,inputs,fx)
     out=work/"final.mp4"
     sp.run([media/"ffmpeg.exe","-v","error","-xerror",*inputs,"-filter_complex_threads","7",
             "-filter_complex",";".join(fx),"-map",f"[v{len(report['overlays'])}]","-map","1:a:0",
@@ -256,10 +309,28 @@ def combine(media,dest,work,report,args):
             "-pix_fmt","yuv420p","-r","120","-c:a","aac","-b:a","320k","-movflags","+faststart",out],
             cwd=work,check=True,timeout=3600)
     qc=verify(media,out,report)
+    if report.get("rhythm"):
+        audit=json.loads((work/"sync.json").read_text(encoding="utf-8-sig"))
+        events=[e for group in audit["groups"] for e in group["events"]]
+        qc["rhythm"]=dict(report["rhythm"],fire_events=sum(e.get("primary",False) for e in events),
+                          rendered_motion_frames=sum(len(s["motion"]) for s in receipts),
+                          finished_frames=sum(s["frames"] for s in receipts),
+                          repeated_fire_ducked=sum(e.get("primary") is False and
+                                                   e.get("replay_audio")!="perspective" for e in events),
+                          mapping_max_ms=max((abs(e["error_ms"]) for e in events),default=0))
+        perspective=sum(e.get("replay_audio")=="perspective" for e in events)
+        if perspective:
+            qc["rhythm"]["repeated_fire_perspective"]=perspective
+        save(dest/"sync.json",audit)
     qc["finish"]=report.get("finish","base")
     if "quality_profile" in report:
         qc["quality_profile"]=report["quality_profile"]
     out.rename(dest/"highlight.mp4")
+    if "storyboard" in report:
+        import storyboard, media_check
+        qc["binding"]=dict(storyboard=report["storyboard"]["digest"],
+                           timeline=storyboard.digest(json.loads(json.dumps(report,allow_nan=False))),
+                           movie=media_check.file_digest(dest/"highlight.mp4"))
     save(dest/"qc.json",qc)
 
 
@@ -281,7 +352,7 @@ def verify(media,out,report):
     sp.run([media/"ffmpeg.exe","-v","error","-xerror","-i",out,"-map","0:v","-map","0:a",
             "-f","null","-"],check=True,timeout=1200)
     return dict(frames=len(pts),cfr=120,size=[1920,1080],video_seconds=float(v["duration"]),
-                audio_seconds=float(a["duration"]),audio_rate=48000,shutter=270,
+                audio_seconds=float(a["duration"]),audio_rate=48000,shutter=report.get("shutter",270),
                 decode="pass",kills=report["kills"],clips=len(report["clips"]))
 
 
@@ -297,7 +368,7 @@ def render(media,dest,report,args):
         work=Path(td)
         compile_tools(work,["Sample","Titles","Card"])
         with ThreadPoolExecutor(max_workers=2) as pool:
-            list(pool.map(lambda pair:plate(media,work,pair),enumerate(report["clips"])))
+            receipts=list(pool.map(lambda pair:plate(media,work,pair),enumerate(report["clips"])))
         print("正在合成原声与动画。",flush=True)
         audio(media,work,report)
-        combine(media,dest,work,report,args)
+        combine(media,dest,work,report,args,receipts)

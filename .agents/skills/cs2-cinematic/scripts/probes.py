@@ -72,6 +72,31 @@ def locations(root, cfg, disks=None):
                  "HLAE.exe", "x64/AfxHookSource2.dll")
     return {"steam": steam, "cs2": cs2, "hlae": hlae}
 
+def cs2_profile(steam):
+    """Check file presence only. Never read account settings or return identifiers."""
+    import config_guard as guard
+    try:
+        active=guard.active_user()
+        if active:
+            users=[str(active)]
+        else:
+            users=guard.profiles(steam) if guard.plain(steam,"userdata").is_dir() else []
+            if len(users)>1:
+                return False,"有多个本地配置，请登录录制用的 Steam 账号后复检。"
+        if users:
+            home=guard.plain(steam,"userdata",users[0])
+            cfg=guard.plain(home,"730","local","cfg")
+            if (all(guard.plain(cfg,name).is_file() for name in guard.FILES)
+                    and guard.plain(home,"config","localconfig.vdf").is_file()):
+                return True,"已找到配置文件，录制前仍需核对账号和配置内容。"
+    except (ValueError,OSError):
+        return False,"无法确认 CS2 本地配置，请检查 Steam 目录权限和链接。"
+    return False,("未找到完整配置。首次录制前请登录目标 Steam 账号，正常启动 CS2 并退出一次，"
+                  "再运行 Start.cmd --check。索引和离线预演仍可用。")
+
+def compiler():
+    return (Path(os.environ["SystemRoot"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe").is_file()
+
 def version(file):
     api = ct.WinDLL("version", winmode=0x800)
     size = api.GetFileVersionInfoSizeW(str(file), None)

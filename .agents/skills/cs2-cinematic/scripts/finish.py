@@ -4,7 +4,12 @@ import ctypes as c
 import sys,json,math
 here=Path(__file__).resolve().parent
 
-def settings(kind,custom=None):
+def is_flight(kind,post):
+    spec=(post or {}).get("flight")
+    return kind=="rotate" and isinstance(spec,dict) and bool(spec)
+
+
+def settings(kind,custom=None,*,post=None):
     # x,y and two radii in fractions of frame width and height
     defaults={
         "flash_low":([.475,.51,.62,.46],[.515,.49,.63,.44],.95,.065,.027,False),
@@ -15,6 +20,10 @@ def settings(kind,custom=None):
         "finish":([.5,.46,.35,.58],[.5,.46,.38,.62],1.9,.17,.037,False),
         "pov":([.5,.5,.35,.5],[.5,.5,.35,.5],0,0,.035,False)
     }
+    if is_flight(kind,post):
+        # Leave both shoulders and distant subjects in focus. A second push
+        # would widen the mismatch when the lens comes back to first person.
+        defaults[kind]=([.5,.5,.62,.66],[.5,.5,.65,.69],.6,.13,0,False)
     keys=["start","end","blur","lift","push","rack"]
     s=dict(zip(keys,defaults.get(kind,([.5,.5,.46,.59],[.5,.5,.46,.59],1.45,.135,.016,False))))
     if custom is not None:
@@ -37,7 +46,7 @@ def configure(result,custom):
     if not isinstance(custom,dict) or set(custom)-{x["shot"] for x in result["clips"]}:
         raise ValueError("精修参数含缺失的镜头")
     for clip in result["clips"]:
-        clip["focus"]=settings(clip["kind"],custom.get(clip["shot"]))
+        clip["focus"]=settings(clip["kind"],custom.get(clip["shot"]),post=clip.get("post"))
     result["finish"]="opencl-1"
     result["quality_profile"]="cinematic-v3"
 
@@ -51,6 +60,21 @@ def camera_zoom(kind,n,count):
         return x*x*(3-2*x)
     rush=0 if kind in ("identity","blinded","finish") else 1-smooth(min(n,count-1-n)/22)
     return 1.056+.012*smooth((n+.5)/count)+.038*rush
+
+
+def lens_zoom(s,pos,total):
+    if s["kind"]=="rotate" and s.get("flight"):
+        # 34 output frames on either side at 120 fps, independent of Demo time.
+        t=min(1.,max(0.,min(pos,total-1-pos)/34))
+        return 1.024+.038*t*t*(3-2*t)
+    return camera_zoom(s["kind"],pos,total)
+
+
+def lens_clock(s,n):
+    seq=s.get("sequence")
+    if seq and seq["role"] in ("travel","identity","objective","clutch","finish"):
+        return n+seq["offset"],seq["frames"]
+    return n,s["n"]
 
 
 P=c.c_void_p
@@ -117,9 +141,11 @@ class Lens:
         F=c.c_float
         s0=s["focus"]
         dt=min((n-int(x) for x in s["moments"].values()),key=abs,default=-500) if s["kind"]=="pov" else -500
+        pos,total=lens_clock(s,n)
+        dx,dy=s.get("_flow",{}).get(n,(0,0))
         args=[I(s["kind"]=="pov"),I(s["kind"]=="shoulder"),F(n/max(1,s["n"]-1)),F(dt),
               (F*4)(*s0["start"]),(F*4)(*s0["end"]),F(s0["blur"]),F(s0["lift"]),F(s0["push"]),F(s0["rack"]),
-              F(camera_zoom(s["kind"],n,s["n"]))]
+              F(lens_zoom(s,pos,total)),F(dx),F(dy),F(pos/max(1,total-1))]
         for j,val in enumerate(args):
             invoke("SetKernelArg",self.main,5+j,Sz(c.sizeof(val)),ref(val))
         invoke('EnqueueNDRangeKernel',self.q,self.main,2,None,(Sz*2)(1920,1080),None,0,None,None)
@@ -134,11 +160,34 @@ def main():
             clip=dict(kind=kind,n=1,focus=settings(kind),moments={})
             lens.frame(bytes(lens.size),clip,0)
         return
-    clip=json.loads(sys.argv[1])
+    clip=json.loads(Path(sys.argv[2]).read_text(encoding="utf-8") if sys.argv[1]=="--params" else sys.argv[1])
+    clip["_flow"]={i:(x,y) for i,x,y in clip.get("vectors",[])}
+    evidence=dict(frames=0,motion=[],probes=[])
+    probe=clip.get("probe",False)
+    if probe:
+        import numpy as np
     for n in range(clip["n"]):
         buf=sys.stdin.buffer.read(lens.size)
-        sys.stdout.buffer.write(lens.frame(buf,clip,n))
+        pixels=lens.frame(buf,clip,n)
+        sys.stdout.buffer.write(pixels)
+        evidence["frames"]+=1
+        if n in clip["_flow"]:
+            dx,dy=clip["_flow"][n]
+            if dx or dy:
+                evidence["motion"].append([n,dx,dy])
+        if probe and (n in clip["_flow"] or n in (0,clip["n"]//2,clip["n"]-1)):
+            # Same shutter-integrated frame, same lens. Only disable directional sweep.
+            sample=pixels[:2073600:7].astype(np.int16)
+            change=np.abs(sample-np.frombuffer(buf,np.uint8)[:2073600:7])
+            row=dict(n=n,lens_delta=round(float(change.mean()),5))
+            if n in clip["_flow"]:
+                other=lens.frame(buf,dict(clip,_flow={}),n)
+                delta=np.abs(sample-other[:2073600:7])
+                row.update(changed=int(np.count_nonzero(delta)),peak=int(delta.max()))
+            evidence["probes"].append(row)
     sys.stdout.buffer.flush()
+    if sys.argv[1]=="--params":
+        Path(sys.argv[2]+".done").write_text(json.dumps(evidence,allow_nan=False),encoding="utf8")
 
 if __name__=="__main__":
     main()

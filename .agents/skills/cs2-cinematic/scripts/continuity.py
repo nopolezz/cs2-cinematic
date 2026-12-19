@@ -4,8 +4,12 @@ from cutlist import require, speed_curve
 
 def pin(plan,previous,replace):
     require(previous.get("schema")=="cs2-edit/1" and previous["sha256"]==plan["sha256"]
-            and previous["round"]==plan["round"] and previous["fps"]==120 and previous["shutter"]==270,
+            and previous["round"]==plan["round"] and previous["fps"]==120,
             "对照时间线与本次 Demo、回合或输出规格不同。")
+    angles=[c.get("post",{}).get("shutter",270) for c in previous["clips"]]
+    require(angles and all(type(v) is int and 180<=v<=360 for v in angles)
+            and previous["shutter"]==(angles[0] if len(set(angles))==1 else "per-shot"),
+            "对照时间线快门角不一致。")
     pinned={}
     for c in previous["clips"]:
         sid=c["shot"]
@@ -22,6 +26,8 @@ def conform(edit,previous,replace):
     for c,ref in zip(edit["clips"],old):
         sid=c["shot"]
         n=ref["n"]
+        require(c.get("post",{}).get("shutter",270)==ref.get("post",{}).get("shutter",270),
+                sid+" 快门角有变，请重新核对时间线。")
         require(type(n) is int and n>0 and ref["a"]==cursor and ref["b"]==cursor+n
                 and all(c[k]==ref[k] for k in ("shot","kind","hits","fps")),
                 sid+" 分镜顺序、动作或帧区间不一致。")
@@ -32,6 +38,13 @@ def conform(edit,previous,replace):
             require(abs(c["lo"]-ref["lo"])<=1 and abs(c["hi"]-ref["hi"])<=1
                     and n<=c["count"] and abs(c["n"]-n)<=max(2,.02*n),
                     sid+" 超出可微调范围，不能保持原切点。")
+            # A new camera's motion estimates and sound guards must agree with its own clock.
+            if edit.get("rhythm"):
+                require(c["n"]==n and c["sequence"]==ref["sequence"],
+                        sid+" 替换后的节奏改变了切点，请去掉 --match 重新编排。")
+                c.update(a=cursor,b=cursor+n)
+                cursor+=n
+                continue
             # Regenerate the reviewed curve locally, then map its fractions to the replacement.
             count=ref["count"]
             require(type(count) is int and 0<count<=62*c["fps"] and abs(count-c["count"])<=c["fps"]/32+2,

@@ -134,9 +134,11 @@ def inspect(root,local,cfg,seconds,fps):
     add("parser","Demo 解析",parser,("demoparser2 "+parser["demoparser2"]+" 和 NumPy "+parser["numpy"]+" 导入通过") if parser
         else "可指定已有 parser_python，或授权新建专用解析环境")
     devices=probes.gpu()
-    add("gpu","OpenCL 显卡",devices,"、".join(devices) or "未检测到可用的 OpenCL GPU，V7 景深需另行验证",True)
-    csc=Path(os.environ["SystemRoot"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    add("compiler","C# 编译器",csc.is_file(),"已找到 64 位编译器" if csc.is_file() else "未找到 V7 运动模糊所需的 csc.exe",True)
+    add("gpu","OpenCL 显卡",devices,"、".join(devices) or
+        "未检测到 OpenCL GPU，分镜精修需要可用的显卡驱动。--base 仅适用于无分镜剪辑。",True)
+    csc=probes.compiler()
+    add("compiler","C# 编译器",csc,"已找到 64 位编译器" if csc else
+        "缺少 64 位 .NET Framework 4.x 的 csc.exe，精修和基础版均无法导出。",True)
     free=shutil.disk_usage(local if local.exists() else root).free/GiB
     raw=estimate(seconds,fps)
     add("space","可用空间",free>=raw,
@@ -144,6 +146,8 @@ def inspect(root,local,cfg,seconds,fps):
     pending=checked(checked(local/"guard")/"pending.json").exists()
     if pending:
         add("pending","配置保护",False,"发现未完成的录制会话，请运行 Guard.cmd 检查，在核对前不要开始录制。")
+    elif loc["steam"] and loc["cs2"]:
+        add("profile","CS2 本地配置",*probes.cs2_profile(loc["steam"]),optional=True)
     report={"schema":1,"checks":checks,"encoder_list":encoders,"paths":{k:str(v) for k,v in loc.items() if v},
             "ready":all(c["state"]!="missing" for c in checks),"input_seconds":seconds,"input_fps":fps}
     return report
@@ -157,7 +161,10 @@ def describe(report):
     if report["encoder_list"]:
         lines.extend(["","FFmpeg 列出的编码器有 "+"、".join(report["encoder_list"])+"。本次只实测 libx264。"])
     lines.extend(["","未启动游戏或 HLAE，未改动游戏、Steam 和系统设置。仅检测组件，未验证真实录制或显卡渲染。"])
-    if report["ready"]:
+    if report["ready"] and any(c["id"] in ("profile","gpu","compiler") and c["state"]=="warn"
+                               for c in report["checks"]):
+        lines.extend(["","可先索引 Demo 和离线预演。请在录制或导出前核对上面的注意项。"])
+    elif report["ready"]:
         lines.extend(["","可双击 Guard.cmd 演练恢复。若剪辑组件就绪且素材已录齐，可将 plan.json 拖到 Edit.cmd。"])
     elif any(c["state"]=="missing" and c["id"] in ("hlae","media","parser") for c in report["checks"]):
         lines.extend(["","双击 Install.cmd 并确认后可补齐工具。如果已安装，请优先核对本机路径。"])

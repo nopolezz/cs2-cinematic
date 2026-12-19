@@ -40,10 +40,21 @@ float disk(read_only image2d_t src,float2 center,float r,float init){
  }
  return mix(init,sum*(1.f/29.4f),S(.38f,1.36f,r));
 }
+// Short, symmetric line exposure, with no samples from neighbouring frames.
+float sweep(read_only image2d_t img,float2 p,float2 span,float init){
+ if(dot(span,span)<.32f)return init;
+ float sum=init*7.f;
+ for(int i=1;i<=6;i++){
+   float2 d=span*((float)i/6.f);
+   sum+=(7.f-i)*(L(img,p-d)+L(img,p+d));
+ }
+ return sum/49.f;
+}
 // Coordinates are fractions of the visible image. The two ovals can follow
 // different subjects, for instance the shoulder and the distant opponent.
 kernel void finish(read_only image2d_t Y,read_only image2d_t U,read_only image2d_t Vv,read_only image2d_t base,global uchar* dst,
- int pov,int shoulder,float t,float dt,float4 nearbox,float4 farbox,float blur,float lightness,float punch,float transfer,float zoom){
+ int pov,int shoulder,float t,float dt,float4 nearbox,float4 farbox,float blur,float lightness,float punch,float transfer,float zoom,
+ float dx,float dy,float sequenceTime){
  int ix=get_global_id(0),iy=get_global_id(1),offset=iy*1920+ix;
  float2 pp=V(ix+.5f,iy+.5f),delta=pp-V(960,540);
  float hud=pov?S(1160,1380,pp.x)*(1-S(260,400,pp.y)):0.f;
@@ -59,7 +70,7 @@ kernel void finish(read_only image2d_t Y,read_only image2d_t U,read_only image2d
  }
  float kick=fall(dt,7.6f),light=fall(dt,5.f);
  float roll=kick*native_sin(dt*.37f)*.0031f;
- float push=pov?punch*S(-30,-2,dt)*(1-S(6,37,dt)):punch*ease(t);
+ float push=pov?punch*S(-30,-2,dt)*(1-S(6,37,dt)):punch*ease(sequenceTime);
  float move=1.f-protect;
  float2 drift=shoulder?V(2.6f*native_sin(16*t),2.1f*native_sin(29*t))*S(0,.22f,t)*(1-S(.81f,1,t)):V(0,0);
  float2 recoil=V(2.7f*native_sin(dt*.4f),-4.8f*native_cos((dt-2)*.32f))*kick;
@@ -81,6 +92,20 @@ kernel void finish(read_only image2d_t Y,read_only image2d_t U,read_only image2d
  float outer=S(201,980,length(delta));
  if(pov){sub=0.f;z=outer*kick*2.55f;}
  float val=disk(Y,p,z,y);
+ // Keep the aiming corridor and weapon readable. Feather both handednesses.
+ float2 span=V(0,0);
+ if(dx!=0.f || dy!=0.f){
+   float protectSubject=sub;
+   if(pov){
+     float h=clamp((pp.y-540.f)/540.f,0.f,1.f);
+     float hand=fabs(fabs(delta.x)-(122.f+389.f*h));
+     float weapon=S(503,666,pp.y)*(1.f-S(112.f+166.f*h,238.f+310.f*h,hand));
+     protectSubject=max(.93f*weapon,1.f-S(110,525,length(delta)));
+   }
+   float strength=(1.f-protectSubject)*move*(1.f-.6f*S(.4f,2.6f,z));
+   span=V(dx,dy)*strength;
+   val=sweep(Y,p,span,val);
+ }
  float keep=1.f-S(.3f,4.4f,z);
  // Broad diffuse light, luminance-dependent color balance and microcontrast.
  float a=clamp((val*255.f-16.f)/219.f,0.f,1.f);
@@ -106,8 +131,8 @@ kernel void finish(read_only image2d_t Y,read_only image2d_t U,read_only image2d
  dst[offset]=convert_uchar_sat_rte(mix(grade,raw*255.f,protect));
  if(((ix|iy)&1)==0){
    float2 uvp=(p+.5f)*.5f,uv0=(pp+.5f)*.5f;
-   float u=disk(U,uvp,z*.5f,L(U,uvp))*255.f-128;
-   float v=disk(Vv,uvp,z*.5f,L(Vv,uvp))*255.f-128;
+   float u=sweep(U,uvp,span*.5f,disk(U,uvp,z*.5f,L(U,uvp)))*255.f-128;
+   float v=sweep(Vv,uvp,span*.5f,disk(Vv,uvp,z*.5f,L(Vv,uvp)))*255.f-128;
    float neutral=S(.045f,.27f,a)*(1-S(.73f,.97f,a));
    float warm=S(2,28,v-u);
    float sat=1.044f+.062f*sub-.077f*warm-.092f*S(29,81,length(V(u,v)));

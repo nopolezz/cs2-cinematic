@@ -135,9 +135,12 @@ def inspect_demo(path):
                                other=["total_rounds_played",WARM,LENGTH]))
     need("round_freeze_end" in tables and "round_end" in tables,"缺少回合事件，无法安全生成计划。")
     markers=[]
-    for name,df in tables.items():
-        if name not in EVENTS or name.startswith("round_"):
+    # Parser table order can vary between processes. Keep simultaneous events
+    # stable for plan digests without reordering rows within a single event type.
+    for name in EVENTS:
+        if name not in tables or name.startswith("round_"):
             continue
+        df=tables[name]
         if name=="weapon_fire":
             df=df[df.weapon.isin(UTIL|{"weapon_"+w for w in UTIL})]
         for row in df.to_dict("records"):

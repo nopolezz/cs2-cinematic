@@ -89,8 +89,9 @@ class Floor:
         levels=[]
         for a,u,v,d in for_tri:
             dx,dy=x-a[0],y-a[1]
-            t=(dx*v[1]-dy*v[0])/d
-            s=(dy*u[0]-dx*u[1])/d
+            # (dx, dy) = s * u.xy + t * v.xy. Use the same weights for Z.
+            s=(dx*v[1]-dy*v[0])/d
+            t=(dy*u[0]-dx*u[1])/d
             if min(s,t,1-s-t)>=-1.e-5:
                 levels.append(a[2]+s*u[2]+t*v[2])
         return levels

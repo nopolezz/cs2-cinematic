@@ -161,7 +161,14 @@ def choose(steam,requested=None):
 def launch_digest(steam,account):
     cfg=plain(steam,"userdata",account,"config","localconfig.vdf")
     raw=read_plain(cfg)
-    # Ignore unrelated VDF sections that also use 730 as a key. Never copy tokens.
+    # Steam may also store an unrelated apps/730 near the root. Scope the
+    # comparison to the canonical per-game settings, never the other section.
+    if re.search(rb'(?im)^[ \t]*"UserLocalConfigStore"\s*\{',raw):
+        for part in (b'UserLocalConfigStore', b'Software', b'Valve', b'Steam'):
+            matches=re.findall(rb'(?ims)^([ \t]*)"'+part+rb'"\s*\{(.*?)^\1\}',raw)
+            require(len(matches)==1,"无法唯一定位 Steam 启动设置路径。")
+            raw=matches[0][1]
+    # Keep support for standalone apps fixtures used in offline rehearsals.
     apps=re.findall(rb'(?ims)^([ \t]*)"apps"\s*\{(.*?)^\1\}',raw)
     blocks=[b for _,a in apps for _,b in re.findall(rb'(?ms)^([ \t]*)"730"\s*\{(.*?)^\1\}',a)]
     require(len(blocks)==1,"无法唯一定位 Steam 的 730 启动设置。")
