@@ -1,236 +1,149 @@
 # CS2 Cinematic
 
-用 Codex 把一份 CS2 Demo 剪成 **1080p、120 fps 的单回合集锦**。你描述高光、确认分镜，Codex 负责定位事件、设计运镜、离线录制、剪辑和质检。
+把一份 CS2 比赛录像（Demo）剪成 **1080p、120 fps 的单回合集锦**。你挑回合、看分镜，Codex 负责找击杀、设计运镜、离线录制和剪辑。全程可以用中文对话，无需写代码或查 Tick。
 
-[下载完整项目 ZIP](https://github.com/nopolezz/cs2-cinematic/archive/refs/heads/main.zip) · [MIT 许可](LICENSE) · v0.12.0 · Windows 10/11 x64
+**[下载完整项目 ZIP](https://github.com/nopolezz/cs2-cinematic/archive/refs/heads/main.zip)** · [制作第一支视频](#制作第一支视频) · [更多玩法](#更多玩法) · v0.13.0 · Windows 10/11 64 位
 
 ## 第一次使用
 
-### 1. 打开项目，检查环境
-
-准备好 Codex、Steam 和 CS2。将 ZIP 完整解压到可写的英文路径，例如 `D:\CS2Cine`。用 Codex 打开包含 `Start.cmd` 的那一层目录，保留隐藏文件夹 `.agents`。
-
-在 Codex 里发送以下消息。
+1. 准备好 [Codex 桌面端](https://developers.openai.com/codex/app/windows)、[Steam](https://store.steampowered.com/about/?l=schinese) 和 [CS2](https://store.steampowered.com/app/730/CounterStrike_2/?l=schinese)。如果这个账号从没在本机玩过 CS2，先正常启动游戏并退出一次。
+2. 完整解压项目 ZIP，建议放到可写的英文路径，如 `D:\CS2Cine`。在 Codex 中打开**能直接看到 `Start.cmd` 的那一层文件夹**，保留隐藏目录 `.agents`。
+3. 在 Codex 新对话里发送下面这段话。
 
 ```text
-使用 $cs2-cinematic 初始化剪辑环境。先检查已有工具和磁盘空间，列出缺少的组件。等我同意后再安装并复检。暂时不要启动游戏。
+使用 $cs2-cinematic 初始化剪辑环境。先检查已有工具、显卡和磁盘空间。
+列出缺少的组件，等我同意后再安装并复检。暂时不要启动游戏。
 ```
 
-项目不捆绑第三方软件。Codex 会优先复用已有工具，经你同意后在项目内补齐 Python、HLAE、FFmpeg 和 Demo 解析环境。默认精修需要支持 OpenCL 的显卡和驱动。
+项目不捆绑第三方软件。Codex 会优先使用已有工具，经你同意后补齐缺少的剪辑组件。首次配置完成后，下次可直接从下面开始。
 
-### 2. 放入 Demo，描述高光
+## 制作第一支视频
 
-将解压后的 `.dem` 放进 `.local/demos/`，或直接告诉 Codex 文件路径。把示例中的文件名、回合和高光经过换成自己的。选手 ID 和时间点可选，无需查 Tick。
+### 1. 提供 Demo
+
+从比赛平台下载录像，解压出 `.dem` 文件。把文件路径发给 Codex，或把文件拖进对话。任选一个示例，换成自己的路径和比赛信息。
+
+**知道高光在哪个回合**
 
 ```text
-使用 $cs2-cinematic 分析 match.dem 第九回合。我绕到 B 门偷袭一人，随后在 B 通连杀四人。
-请先给出高光定位、分镜、运镜和选手卡面设计，等我反馈。
+使用 $cs2-cinematic 分析 D:\Demos\match.dem 第 9 回合。
+我叫 Example，绕到 B 门偷袭击杀一人，随后在 B 通连杀四人。
+分镜和运镜由你设计，先给我初案。
 ```
 
-### 3. 确认分镜，开始制作
+**只记得打出过精彩操作**
 
-先看初案，用自己的话提意见。例如「绕后用第三人称，连续四杀保留第一人称，卡面用黑银色」。没有改动也可以直接说「按你的建议出终版」。
+```text
+使用 $cs2-cinematic 分析 D:\Demos\match.dem。
+列出值得剪的多杀和残局，告诉我回合、选手和击杀经过。
+等我选好一段再设计分镜，暂时不要启动游戏。
+```
 
-终版会列出每个镜头的时长、画面、切点、动画和录制范围。**确认终版并授权本次录制后**，Codex 才会启动 HLAE 和 CS2 回放。录制前请登录 Steam 并退出 CS2，录制期间不要操作游戏或切换账号。
+### 2. 看分镜，提意见
+
+看完初案，直接说想改哪个镜头。
+
+> 绕后用第三人称，连续四杀保留完整第一人称。这次不放选手卡面，请给我终版。
+
+没有修改意见就说「按你的建议出终版」。终版会列出镜头时长、切点、动画和需要录制的素材。
+
+### 3. 确认终版，授权录制
+
+保持 Steam 登录，退出 CS2。看完终版后，按需修改下面的补录次数再发送。
+
+```text
+按这份终版制作。允许启动 HLAE 和 CS2，仅离线录制终版列出的镜头。
+如果有明显遮挡或穿模，最多补录 1 条。每条退出后恢复并核对配置。
+```
+
+**仅限本地离线 Demo。** 每条素材都会单独启动游戏，录制前备份配置，退出后恢复并核对。期间请勿操作游戏或切换账号。
 
 ### 4. 查看成片
 
-打开 `.local/exports/` 下本次生成的文件夹，播放 **`highlight.mp4`**。同目录的 `timeline.json` 记录剪辑时间线，`qc.json` 记录帧率、解码和音画同步检查。每次导出都保留旧版。
+打开 Codex 给出的 **`highlight.mp4`** 链接，或到 `.local/exports/` 下本次生成的目录查看。想调整就告诉它时间和动作，例如「第 4 秒切得太早，等第二个爆头后再切」。
 
-成片保留游戏原声和原生击杀信息。目前每次制作一个回合，配乐、多回合拼接和投稿由你自行完成。
+默认保留游戏原声和原生击杀信息。拼接多个回合、配乐和投稿需另行安排。
 
-> **仅限本地离线 Demo。** 每条录制前会备份相关游戏配置，退出后恢复并核对。如遇中断，请保留原项目和 `.local`，关闭 CS2，告诉 Codex「检查上次录制留下的设置，先给我看恢复范围」。
+## 更多玩法
 
-## 自定义风格
-
-| 想调整的内容 | 可以这样告诉 Codex |
+| 想要的效果 | 可以这样说 |
 | --- | --- |
-| 运镜 | 闪光弹落地时用低机位，让敌人和闪光弹同框。 |
-| 入场动画 | 先居中显示 1v3，再从左下角引入选手 ID。 |
-| 选手卡面 | 用我的中文 ID，菱形里放我提供的透明 PNG 队标。 |
-| 学习参考片 | 学习 `D:\Clips\reference.mp4`，重点看第二段卡面的入场节奏。 |
+| 对手视角回放 | 第一人称完整展示双杀，再从对手肩后回看，画面里要能看到远处的主角。 |
+| 穿梭运镜 | 第三杀后镜头从主角身后升起，沿小道找到最后一人，跟拍一段再飞回主视角。 |
+| 变速与原声 | 跑图加速，开枪前回到原速。切刀可以慢放，别把枪声和脚步声拉长。 |
+| 卡面与入场动画 | 先居中显示 1v3，再从左下角展开黑银 ID 卡，菱形里放我提供的队标。 |
+| 学习参考视频 | 学习这支视频第 3 分 19 秒的视角切换和节奏，保存到我的个人风格库。 |
+| 复查与选片 | 对比补录前后的同一枪，检查画面边缘和人物遮挡，保留看得更清楚的版本。 |
 
-默认采用 [Cinematic Pro](.agents/skills/cs2-cinematic/references/cinematic-pro.json) 风格和 Cinematic V3 精修。可以单独学习参考视频，无需启动游戏。卡面配色、入场节奏和残局动画时点可直接复用，运镜、转场和调色会结合新 Demo 调整。
-
-个人风格库默认保存在项目同级的 `CS2-Styles/`，可单独备份。详见[风格学习与复用](.agents/skills/cs2-cinematic/references/learning.md)。
-
-## 进阶用法与排错
-
-以下操作均可交给 Codex。手动运行命令时，在项目根目录打开 PowerShell，替换示例文件名和编号。使用项目专用 Python 时，将 `python` 换成 `.\.local\python312\python.exe`。
+## 常见问题与技术细节
 
 <details>
-<summary><strong>手动操作入口和文件位置</strong></summary>
+<summary><strong>找不到 Skill，或不知道把 Demo 放在哪</strong></summary>
 
-| 入口 | 操作 | 结果 |
-| --- | --- | --- |
-| `Start.cmd` | 双击检查环境并初始化 | `.local/report.md` |
-| `Install.cmd` | 双击，按 Y 补齐缺失组件，按 N 取消 | 安装后自动复检 |
-| `Guard.cmd` | 退出 CS2 后双击 | 在副本演练配置恢复，有待处理会话时只预览 |
-| `Demo.cmd` | 拖入 `.dem`，选择选手和回合。只建索引时直接回车跳过选手 | `.local/plans/` |
-| `Edit.cmd` | 素材录齐后拖入本次 `plan.json` | `.local/exports/` 下的新成片 |
+确认项目已解压，打开的目录同时包含 `Start.cmd` 和 `.agents/skills/cs2-cinematic/SKILL.md`。重新打开项目并新建对话，输入 `$cs2-cinematic`。如果仍未识别，请让 Codex 读取该 `SKILL.md` 并按其中的流程操作。
 
-拖放和命令行直接执行相应步骤。希望先讨论设计、修改分镜时，请使用 Codex 对话。
+初始化后也可以把录像放进 `.local/demos/`。已有本地路径就不用再复制。制作期间保留原始 Demo，移动后告诉 Codex 新路径。
 
 </details>
 
 <details>
-<summary><strong>工具版本、磁盘空间和离线安装</strong></summary>
+<summary><strong>录制会改动游戏设置吗？中断后怎么办？</strong></summary>
 
-完整下载约 240 MB，建议为工具预留 2 GiB。录制空间按每批素材估算，渲染另需约每秒成片 0.41 GiB 加 1 GiB。初始化不启动游戏，不修改系统 PATH、执行策略或已有 Python 环境。
+录制以 `-insecure` 启动离线回放，临时调整分辨率、窗口模式、准星和观战显示。每条结束后恢复并核对，发现冲突会暂停后续录制。
 
-| 组件 | 版本与来源 | 校验 |
-| --- | --- | --- |
-| Python x64 | [3.12.10 · NuGet](https://www.nuget.org/packages/python/3.12.10) | SHA-512、venv、SSL |
-| HLAE | [2.193.2 · advancedfx](https://github.com/advancedfx/advancedfx/releases/tag/v2.193.2) | SHA-256、Source 2 组件 |
-| FFmpeg 和 FFprobe | [9.1 · Gyan](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) | SHA-256、H.264 和 AAC 编解码 |
-| demoparser2 及依赖 | [0.42.2 · PyPI](https://pypi.org/project/demoparser2/0.42.2/) | 版本、SHA-256、依赖和导入检查 |
+如果中断，先退出 CS2，保留原项目和 `.local/`，在原项目中发送以下消息。
 
-环境检查支持 64 位 Python 3.10 及以上，新建解析环境使用 3.12 x64。安装用到 Windows PowerShell、curl、tar 和 certutil。剪辑及动画还需 NumPy 和 64 位 .NET Framework C# 编译器。
+```text
+检查上次录制留下的设置，先告诉我哪些配置需要恢复，等我确认后再操作。
+```
 
-**离线安装**　将缺少的安装包放在以下位置，运行 `.\Install.cmd --offline`，按 Y 确认。校验失败时请检查来源与版本。已验证的组件可以复用。
+也可双击 `Guard.cmd` 查看待恢复范围。不要删除备份或直接覆盖整个配置目录。
+
+</details>
+
+<details>
+<summary><strong>环境要求、磁盘空间与离线安装</strong></summary>
+
+- 经同意可补齐 Python 3.12、HLAE、FFmpeg / FFprobe 和 Demo 解析环境。工具下载约 240 MB，建议预留 2 GiB。录制空间按镜头估算，渲染另需约每秒成片 0.41 GiB 加 1 GiB。
+- 分镜精修需要可用的 OpenCL 显卡和驱动。所有导出都需要 64 位 .NET Framework C# 编译器（`csc.exe`）。基础环境检查通过后仍需留意这两项提示。`--base` 只适用于无分镜剪辑。
+- 主体追踪和运动检查使用[独立 OpenCV 环境](.agents/skills/cs2-cinematic/references/tracking.md)，安装前另行确认。未安装时仍可做基础检查并人工复看。
+- 工具已装但未识别时，把实际路径告诉 Codex。离线安装时将所缺文件放入项目的 `packages/`，在项目根目录运行 `.\Install.cmd --offline`。
 
 ```text
 packages/
 ├── python.3.12.10.nupkg
 ├── hlae_2_193_2.zip
 ├── ffmpeg-9.1-essentials_build.zip
-└── wheels/    按 parser-win312.lock 准备 Windows x64 CPython 3.12 依赖包
+└── wheels/    按 parser-win312.lock 准备 Windows x64、Python 3.12 依赖
 ```
 
-**已安装但未识别**　把实际路径告诉 Codex，或在 `.local/paths.json` 里只填写需要覆盖的项。`steam` 指向 Steam 根目录，`cs2` 指向包含 `game` 的游戏根目录。
-
-```json
-{
-  "ffmpeg_bin": "E:/Tools/ffmpeg/bin",
-  "hlae": "E:/Tools/HLAE",
-  "parser_python": "E:/MyEditor/venv/Scripts/python.exe"
-}
-```
+版本与校验信息见[工具清单](.agents/skills/cs2-cinematic/scripts/portable.py)和[解析依赖](.agents/skills/cs2-cinematic/scripts/parser-win312.lock)。
 
 </details>
 
 <details>
-<summary><strong>定位选手、回合和时间范围</strong></summary>
+<summary><strong>手动入口、分镜参数与质检报告</strong></summary>
 
-```powershell
-python -I -B -X utf8 .agents/skills/cs2-cinematic/scripts/demo.py "match.dem" --player "Example" --round 3 --card "My ID" --mode demo --at 03:00
-python -I -B -X utf8 .agents/skills/cs2-cinematic/scripts/demo.py "match.dem" --player "Example" --round 5 --mode left --start 01:26 --end 01:10
-```
-
-- `--player` 使用游戏昵称，`--card` 单独设置卡面 ID。昵称优先精确匹配，带空格前缀的短名须唯一。重名用 SteamID64，重赛用 `--freeze-tick`。
-- `--at` 只提示位置，保留全回合。单独指定 `--start` 取前后各 10 秒，配合 `--end` 在区间两侧各留 3 秒。
-- 时间使用 `分:秒`。`--mode` 可选 `elapsed`（冻结结束后经过）、`left`（下包前倒计时）、`plant`（下包后经过）或 `demo`（整场估算时间）。
-
-打开 `.local/plans/本次目录/index.html` 查看选手、回合、击杀和下包信息。选定选手与回合后，`plan.html` 展示分镜、机位和空间估算。脚本读取同目录的 `index.json` 和 `plan.json`。
-
-计划优先保留第一人称击杀，第三人称提供补充角度。多个分镜可共用一条素材，采集总时长与成片时长会有差异。缺少冻结结束或回合结束记录、断线、重赛及特殊模式可能需要人工核对。
-
-</details>
-
-<details>
-<summary><strong>预演机位、单条试录和批量采集</strong></summary>
-
-以下两条命令分别用于批量预演和单条预检，均不启动游戏。
-
-```powershell
-python -I -B -X utf8 .agents/skills/cs2-cinematic/scripts/batch.py ".local/plans/本次目录/plan.json" "D:/Demos/match.dem"
-python -I -B -X utf8 .agents/skills/cs2-cinematic/scripts/capture.py ".local/plans/本次目录/plan.json" "D:/Demos/match.dem" --shot S03
-```
-
-**选择机位**　打开 `.local/batches/批次编号/index.html` 查看轨迹和朝向。绿色区域表示视场。第三人称机位中，0 为推荐，1 和 2 为备选。程序会尝试读取本机地图的 v36 导航网格，缺失时按人物轨迹和构图选位。墙体遮挡、穿模和手部动作仍需看实拍预览。
-
-- `S` 表示单个分镜，`T` 表示含前后余量的整条素材。批量命令追加 `--select S03 S04` 或 `--select T01 T02`，两类编号分开使用。
-- 第三人称可追加 `--camera "机位.json"`，多个机位重复传入。文件包含计划的 `sha256`、分镜号 `shot` 和关键帧数组 `keys`。每帧包含递增的 `tick`、位置 `xyz`、注视点 `look_at`、视场角 `fov`，可选 `roll`。第一人称不可覆盖机位。
-
-**开始采集**　核对选手、镜头编号和磁盘空间，明确授权后在原命令追加 `--record`。批量实录必须指定 `--select`。支持 64 Tick、1080p、240 或 480 fps，单条最长 60 秒，片头需预留至少 380 Tick。已有 HLAE 应指向同一套 FFmpeg。
-
-**检查素材**　每条结果保存在 `.local/takes/本次目录/`。`preview.mp4` 为 120 fps 预览，`capture.json` 记录采集检查，`raw/take0000/` 保留原始 `video.mp4` 和 `audio.wav`。预览采用近似快门，最终调色在剪辑时完成。
-
-**暂停与续录**　在实录批次目录新建空文件 `pause`，当前条目完成后暂停。按原编号、顺序和机位文件追加 `--resume 原批次编号`，先离线核验已完成项。继续实录仍需授权和 `--record`。异常中断先检查配置。
-
-</details>
-
-<details>
-<summary><strong>剪辑、卡面和画质参数</strong></summary>
-
-```powershell
-python -I -B -X utf8 .agents/skills/cs2-cinematic/scripts/edit.py ".local/plans/本次目录/plan.json"
-```
-
-默认只生成时间线。检查镜头来源、跳过项和击杀帧，确认后追加 `--render`。同一镜头默认选用最近通过检查的匹配素材。缺少可选角度会记录并跳过，关键击杀缺少完整覆盖时停止出片。
-
-| 选项 | 用途 |
+| 入口 | 用途 |
 | --- | --- |
-| `--style "profile.json"` | 应用已选个人风格的卡面和残局动画参数 |
-| `--card-style silver`、`--card-color "#62FF24"` | 选择黑银卡面或指定强调色 |
-| `--logo "队标.png"` | 菱形内使用透明队标，默认显示名字首字 |
-| `--card-layer "卡面.mov"` | 自备 640×272、120 fps、600 帧透明卡面，与 `--logo` 二选一 |
-| `--no-title`、`--no-card` | 分别关闭居中字效和左下角卡面 |
-| `--proof` | 只生成同帧精修对照 |
-| `--base --render` | 关闭 OpenCL 精修，输出基础版 |
+| `Start.cmd` / `Install.cmd` | 检查并初始化环境 / 确认后补齐工具 |
+| `Demo.cmd` | 拖入 `.dem` 建立回合索引，结果在 `.local/plans/` |
+| `Edit.cmd` | 将素材齐全的 `plan.json` 拖入后直接导出。此入口不读取已确认的分镜，按分镜制作请使用 Codex 对话。 |
 
-有足够入场时间和对应素材时，先居中显示 1v1 至 1v5 残局或 3K 至 5K 多杀动画，再单独展示选手 ID。残局优先，连续击杀尽量保持第一人称。
-
-`--render` 默认启用精修，兼容原有 `--finish` 参数。精修采用 270° 快门，原声跟随画面变速。第一人称保护准星和击杀栏，第三人称合并缩放与推镜，使用轻度模拟景深和局部锐化。时间线和质检报告的 `quality_profile` 为 `cinematic-v3`。显卡预检失败时会提示并停止。
-
-**逐镜调整**　使用 `--focus "look.json"`。顶层的 `sha256`、`round` 与计划一致，`shots` 按分镜号填写。下面是 `shots` 的示例。
-
-```json
-{
-  "S03": {
-    "start": [0.35, 0.5, 0.37, 0.55],
-    "end": [0.535, 0.46, 0.465, 0.55],
-    "rack": true,
-    "blur": 1.45,
-    "lift": 0.135,
-    "push": 0.037
-  }
-}
-```
-
-`start` 和 `end` 依次填写焦区中心横纵坐标、横纵半径，均按画幅比例计算。`rack` 控制转焦，`blur` 控制外圈虚化半径（0–8 像素），`lift` 控制主体提亮（0–0.45），`push` 控制推近比例（0–0.085）。第一人称只支持 `push`。
+- **设计**　[分镜](.agents/skills/cs2-cinematic/references/storyboard.md) · [机位参数](.agents/skills/cs2-cinematic/references/camera-motion.md) · [多杀回放与穿梭](.agents/skills/cs2-cinematic/references/coverage.md) · [卡面与后期](.agents/skills/cs2-cinematic/references/post.md)
+- **画面**　支持 240 / 480 fps 采集，默认以 270° 快门合成 120 fps 成片。第三人称使用轻度模拟景深。连杀优先保留连续第一人称。
+- **复核**　[运动与遮挡](.agents/skills/cs2-cinematic/references/motion.md) · [补录选片与回退](.agents/skills/cs2-cinematic/references/selection.md) · [分镜执行核对](.agents/skills/cs2-cinematic/references/consistency.md)。自动提示需要结合实拍画面判断，音画同步仍需回听。
+- **导出**　成片目录中的 `timeline.json` 记录切点，`qc.json` 记录输出规格和解码检查，`sync.json` 记录原声与画面的时间映射。
 
 </details>
 
 <details>
-<summary><strong>补录后保留原剪辑，或导入旧素材</strong></summary>
+<summary><strong>如何更新项目、保留个人风格和旧成片？</strong></summary>
 
-同一 Demo、回合和分镜结构下，可用已审阅的时间线保留原片、切点、击杀和字效。以下命令仅替换两个非关键事件镜头，检查后追加 `--render`。
+先确认没有待恢复的录制会话。将新版 ZIP 解压到新目录，保留旧项目及其 `.local/`。用 Codex 打开新版，告诉它旧项目路径，先检查哪些工具、素材和配置可以复用。
 
-```powershell
-python -I -B -X utf8 .agents/skills/cs2-cinematic/scripts/edit.py "本次计划/plan.json" --match "原剪辑/timeline.json" --replace S02 S08
-```
-
-单独使用 `--match` 会固定全部原片。变更时长较大或关键事件无法对齐时，请重新编排。
-
-导入自有旧素材时，使用 `--library "素材映射.json"` 补齐缺失分镜，与 `--match` 分开使用。顶层字段为 `sha256`、`round` 和 `shots`。`shots` 按 S 编号映射到片段数组，每段包含 `path`（`video.mp4` 和 `audio.wav` 所在目录）、`origin`（原片第 0 帧对应的 Demo Tick）、`lo`（起点）和 `hi`（不含该终点）。请先核对片段归属和时间范围。
+个人风格库默认与项目目录同级，名为 `CS2-Styles/`。可单独备份，详见[参考片学习与风格复用](.agents/skills/cs2-cinematic/references/learning.md)。
 
 </details>
 
-<details>
-<summary><strong>配置备份、中断恢复和开发验证</strong></summary>
-
-**配置保护**　可告诉 Codex「帮我备份当前 CS2 配置」。备份位于 `.local/guard/`，覆盖显示、设备变量、用户变量和主键位。Steam 启动参数仅保存摘要。
-
-录制以 `-insecure` 启动离线回放，临时切换窗口模式、准星和观战显示。异常中断后，`pending.json` 会保留在原项目。关闭 CS2 后运行 `Guard.cmd` 查看恢复范围。确认后按字段恢复，保留其他改动。若账号、启动项或字段冲突，请保留现场，避免整目录覆盖。
-
-**接入采集模块**　用 `with guard.recording() as session` 包含从启动准备到游戏完全退出的全过程。启动时传入 `launch_args`，锁定视角后执行 `enter`，离开视角前执行 `leave`。退出上下文后核对 `session["result"]`。
-
-**环境和测试**　`--check` 只检查，`--batch` 初始化但不下载。测试会故意模拟一次空离线目录安装失败，请以最终测试结果为准。
-
-```powershell
-.\Start.cmd --check
-.\Start.cmd --batch
-python -I -B -X utf8 .agents/skills/cs2-cinematic/scripts/setup_env.py doctor --json --seconds 60 --fps 240
-python -I -B -X utf8 -m unittest discover -s tests -v
-```
-
-环境检查与安装退出码为 `0` 通过、`1` 运行失败、`2` 待补齐、`3` 未找到 Python、`4` 需要 Python 3.12、`5` 用户取消。
-
-</details>
-
-## 隐私与许可
-
-请勿公开 `.local/`、个人风格库、Demo、账号配置或录制日志。反馈问题前请移除账号和本机路径等信息。
-
-项目代码采用 [MIT 许可](LICENSE)。游戏、第三方工具、队标和比赛录像不随项目分发。请使用已获授权的素材。
+请勿公开 `.local/`、账号配置、录制日志和私人素材。项目代码采用 [MIT 许可](LICENSE)。游戏、第三方工具、队标及比赛录像不随项目分发。
