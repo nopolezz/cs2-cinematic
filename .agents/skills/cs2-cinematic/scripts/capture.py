@@ -31,6 +31,42 @@ def fingerprint(path):
     return h.hexdigest()
 
 
+def release_demo_copy(local, folder, original, initial_stat, report):
+    """Only discard the private playback copy after a successful, verified take."""
+    config = report.get("config", {})
+    if (not report.get("source") or not report.get("preview")
+            or config.get("pending") is not False
+            or not all(config.get(k) is True for k in ("exact", "restored", "launch_match"))):
+        return False
+    if folder.parent != local/"takes" or not re.fullmatch(r"[ST][0-9]{2,4}-CINE[0-9a-f]{12}", folder.name):
+        return False
+    try:
+        original = original.absolute()
+        def source_stat():
+            for parent in original.parents:
+                setup.checked(parent)
+            return setup.checked(original).lstat()
+        source = source_stat()
+        demo = guard.plain(local, "takes", folder.name, "match.dem")
+        def unchanged():
+            current = guard.plain(local, "takes", folder.name, "match.dem").lstat()
+            now = source_stat()
+            return (not guard.plain(local, "guard", guard.PENDING).exists()
+                    and os.path.samestat(source, now) and now.st_size == source.st_size
+                    and now.st_mtime_ns == source.st_mtime_ns
+                    and os.path.samestat(initial_stat, current) and current.st_nlink == 1
+                    and current.st_size == initial_stat.st_size
+                    and current.st_mtime_ns == initial_stat.st_mtime_ns)
+        if (not original.is_file() or not demo.is_file() or not unchanged() or original.samefile(demo)
+                or fingerprint(original) != report["sha256"]
+                or fingerprint(demo) != report["sha256"] or not unchanged()):
+            return False
+        demo.unlink()
+        return True
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def number(x,lo,hi):
     require(type(x) in (float,int) and lo<=x<=hi and math.isfinite(x),"镜头参数越界。")
     return x
@@ -303,6 +339,7 @@ def capture(args,*,override=None,expected=None,account=None):
     print("工作目录",folder,flush=True)
     demo=folder/"match.dem"
     shutil.copyfile(args.demo,demo)
+    copy_stat=demo.lstat()
     require(fingerprint(demo)==plan["sha256"],"Demo 副本校验未通过。")
     log=guard.plain(paths["cs2"],"game","csgo","console.log")
     if log.exists():
@@ -322,6 +359,8 @@ def capture(args,*,override=None,expected=None,account=None):
     setup.commit(folder/"capture.json",json.dumps(report,ensure_ascii=False,indent=2))
     report.update(verify(media,folder/"raw/take0000",data))
     setup.commit(folder/"capture.json",json.dumps(report,ensure_ascii=False,indent=2))
+    if not release_demo_copy(local,folder,args.demo,copy_stat,report):
+        print("本次临时 Demo 未通过回收检查，保留到项目归档时复核。",flush=True)
     print(report["source"],report["preview"],folder/"preview.mp4",flush=True)
     return folder
 

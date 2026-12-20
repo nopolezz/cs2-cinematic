@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +44,54 @@ console.log(JSON.stringify([cmds,lines.join("")]));
 
 
 class Capture(unittest.TestCase):
+    def test_verified_playback_copy_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root/"takes"/"S04-CINE123456789abc"
+            folder.mkdir(parents=True)
+            original, copy = root/"input.dem", folder/"match.dem"
+            raw = folder/"video.mp4"
+            original.write_bytes(b"demo")
+            copy.write_bytes(b"demo")
+            raw.write_bytes(b"raw")
+            config = dict(exact=True, restored=True, launch_match=True, pending=False)
+            report = dict(config=config, source={"frames":100}, preview={"frames":50},
+                          sha256=c.fingerprint(original))
+            stat = copy.lstat()
+            def release():
+                return c.release_demo_copy(root,folder,original,stat,report)
+            for key in config:
+                config[key] = not config[key]
+                self.assertFalse(release())
+                config[key] = not config[key]
+            for key in ("source", "preview"):
+                value = report.pop(key)
+                self.assertFalse(release())
+                report[key] = value
+            pending = root/"guard"/"pending.json"
+            pending.parent.mkdir()
+            pending.touch()
+            self.assertFalse(release())
+            pending.unlink()
+            self.assertFalse(c.release_demo_copy(root, folder.parent, original, stat, report))
+            self.assertFalse(c.release_demo_copy(root, folder, original, raw.lstat(), report))
+            self.assertFalse(c.release_demo_copy(root, folder, copy, stat, report))
+            original.unlink()
+            self.assertFalse(release())
+            original.write_bytes(b"different")
+            self.assertFalse(release())
+            original.write_bytes(b"demo")
+            copy.write_bytes(b"other")
+            self.assertFalse(release())
+            stat = copy.lstat()
+            self.assertFalse(release())
+            copy.write_bytes(b"demo")
+            stat = copy.lstat()
+            self.assertTrue(release())
+            self.assertFalse(copy.exists())
+            self.assertEqual(original.read_bytes(), b"demo")
+            self.assertEqual(raw.read_bytes(), b"raw")
+
     def test_bounds(self):
         self.assertEqual(c.job(fixture(),"S01")["end"],565)
         self.assertEqual(c.job(fixture(),"T01")["begin"],470)
