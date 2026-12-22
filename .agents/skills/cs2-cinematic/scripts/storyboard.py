@@ -328,7 +328,7 @@ h3,h1,p{{margin:6px 0}}summary{{cursor:pointer}}.hit{{color:#ffca89}}.grid{{disp
 {''.join(rows)}</html>"""
 
 
-def save(root, board):
+def save(root, board, *, json_only=False):
     root.mkdir(exist_ok=True, parents=True)
     dest = root / f"v{board['version']:03}-{board['digest'][:12]}"
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -336,10 +336,18 @@ def save(root, board):
         stage.mkdir()
         (stage/"storyboard.json").write_text(json.dumps(board, ensure_ascii=False, indent=2,
                                                         allow_nan=False), encoding="utf8")
-        (stage/"index.html").write_text(page(board), encoding="utf8")
+        if not json_only:
+            (stage/"index.html").write_text(page(board), encoding="utf8")
         if dest.exists():
-            require(all((dest/n).read_bytes() == (stage/n).read_bytes() for n in ("storyboard.json","index.html")),
+            require((dest/"storyboard.json").read_bytes() == (stage/"storyboard.json").read_bytes(),
                     "已有同版本文件被改动，未覆盖。")
+            if not json_only:
+                page_file = dest/"index.html"
+                if not page_file.exists():
+                    with page_file.open("xb") as f:
+                        f.write((stage/"index.html").read_bytes())
+                require(page_file.read_bytes() == (stage/"index.html").read_bytes(),
+                        "已有分镜网页被改动，未覆盖。")
         else:
             stage.rename(dest)
     return dest
@@ -352,6 +360,7 @@ def main(argv=None):
     p.add_argument("--brief", type=Path)
     p.add_argument("--note")
     p.add_argument("--review", action="store_true")
+    p.add_argument("--json-only", action="store_true", help="仅保存分镜数据")
     p.add_argument("--out", type=Path)
     p.add_argument("--check", type=Path)
     args = p.parse_args(argv)
@@ -367,8 +376,10 @@ def main(argv=None):
                   read(args.previous) if args.previous else None,
                   "review" if args.review else "draft", args.note or "自动初案")
     check(plan, board)
-    dest = save(args.out or args.plan.parent/"storyboards", board)
-    print("仅离线分镜", dest/"index.html", dest/"storyboard.json", sep="\n")
+    dest = save(args.out or args.plan.parent/"storyboards", board, json_only=args.json_only)
+    if not args.json_only:
+        print("仅离线分镜", dest/"index.html", sep="\n")
+    print(dest/"storyboard.json")
 
 
 if __name__ == "__main__":

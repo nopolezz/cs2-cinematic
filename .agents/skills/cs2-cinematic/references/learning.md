@@ -44,4 +44,4 @@
 
 用 `edit.py "计划路径" --style "选定的profile.json"` 先检查时间线。仅自动应用有参数的卡面及残局动画，明确指定的颜色、银色方案和外部卡面优先。时点按已审阅的叠层时长等比适配，不能挤掉击杀。其余规则转为本次分镜和精修操作，再按 direction.md 走确认流程。学习本身不授权采集。
 
-反馈默认只用于本次。明确要求长期保留时用 `learn.py feedback --scope style --name 新风格01 --note "反馈原意"`。one 绑定单项目，style 绑定风格目录名，global 仅用于明确要求的全局偏好。用户明确认可特定动画时才对对应版本加 --approved card 或 --approved title。后续读取 feedback.jsonl，按当前请求、单项目、该版本风格、全局、公共默认的顺序取舍。认可记录绑定 profile 哈希，禁止移用至改版。
+新作品的运镜、节奏、声音和偏好统一按[反馈与持续学习](feedback.md)处理。已有 profile 的专属意见仍可用 `learn.py feedback --scope style --name 新风格01 --note "反馈原意"`。用户明确认可特定动画时才对对应版本加 --approved card 或 --approved title。认可记录绑定 profile 哈希，禁止移用至改版。仅采用该 profile 时读取旧 feedback.jsonl，不把历史意见批量转成新偏好，不重复记账。

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 248" width="1240" height="248" role="img" aria-labelledby="title desc">
+  <title id="title">BGM 高光集锦的协作流程</title>
+  <desc id="desc">提供录像与音乐，确定拍摄方案，授权离线采集。先看整片再提修改，确认后导出 4K120。</desc>
+  <style>
+    text {font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; text-anchor:middle}
+    .title {font-size:29px; font-weight:700; fill:#f7faff}
+    .number {font-family:Consolas,monospace; font-size:20px; font-weight:700; fill:#8498ac}
+    .user {font-size:23px; fill:#ffce89}
+    .agent {font-size:23px; fill:#8ee8df}
+  </style>
+  <rect width="1240" height="248" rx="18" fill="#101a27"/>
+  <path d="M24 124H1216M24 181H1216" stroke="#27384a"/>
+  <path d="M144 26V222M358 124V222M572 124V222M786 124V222M1000 124V222" stroke="#27384a"/>
+  <g class="number"><text x="83" y="58" letter-spacing="2">BGM</text></g>
+  <g fill="#6edbd0">
+    <path d="M45 82v12m10-17v22m10-29v36m10-27v18m10-24v30m10-20v10m10-16v22m10-17v12" stroke="#6edbd0" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <path d="M251 88H1107" stroke="#44576c" stroke-width="2"/>
+  <path d="M358 82l7 6-7 6M572 82l7 6-7 6M786 82l7 6-7 6M1000 82l7 6-7 6" fill="none" stroke="#90a8bb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="user" x="83" y="161" font-weight="700">你</text>
+  <text class="agent" x="83" y="218" font-weight="700">Codex</text>
+  <g transform="translate(251 0)">
+    <text class="number" x="-44" y="53">01</text>
+    <text class="title" x="16" y="54">选片</text>
+    <circle cy="88" r="10" fill="#101a27" stroke="#75e0d5" stroke-width="3"/>
+    <circle cy="88" r="4" fill="#75e0d5"/>
+    <text class="user" y="161">提供录像和音乐</text>
+    <text class="agent" y="218">找高光、听鼓点</text>
+  </g>
+  <g transform="translate(465 0)">
+    <text class="number" x="-44" y="53">02</text>
+    <text class="title" x="16" y="54">设计</text>
+    <circle cy="88" r="10" fill="#101a27" stroke="#75e0d5" stroke-width="3"/>
+    <circle cy="88" r="4" fill="#75e0d5"/>
+    <text class="user" y="161">说明想要的效果</text>
+    <text class="agent" y="218">给出整片方案</text>
+  </g>
+  <g transform="translate(679 0)">
+    <text class="number" x="-44" y="53">03</text>
+    <text class="title" x="16" y="54">采集</text>
+    <circle cy="88" r="10" fill="#101a27" stroke="#75e0d5" stroke-width="3"/>
+    <circle cy="88" r="4" fill="#75e0d5"/>
+    <text class="user" y="161">确认方案并授权</text>
+    <text class="agent" y="218">离线录制、复核</text>
+  </g>
+  <g transform="translate(893 0)">
+    <text class="number" x="-44" y="53">04</text>
+    <text class="title" x="16" y="54">审片</text>
+    <circle cy="88" r="10" fill="#101a27" stroke="#75e0d5" stroke-width="3"/>
+    <circle cy="88" r="4" fill="#75e0d5"/>
+    <text class="user" y="161">看全片、提修改</text>
+    <text class="agent" y="218">先交 1080p120</text>
+  </g>
+  <g transform="translate(1107 0)">
+    <text class="number" x="-44" y="53">05</text>
+    <text class="title" x="16" y="54">交付</text>
+    <circle cy="88" r="10" fill="#101a27" stroke="#75e0d5" stroke-width="3"/>
+    <circle cy="88" r="4" fill="#75e0d5"/>
+    <text class="user" y="161">确认最终剪辑</text>
+    <text class="agent" y="218">导出 4K120</text>
+  </g>
+</svg>

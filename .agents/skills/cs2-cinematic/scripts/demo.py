@@ -34,6 +34,7 @@ def arguments(argv):
                    help="在第 K 杀到下一次交火之间生成离身、跟随和归位候选，从 1 开始")
     p.add_argument("--mode",choices=["elapsed","left","plant","demo"],default="elapsed")
     p.add_argument("--interactive",action="store_true")
+    p.add_argument("--json-only",action="store_true",help="工程内部使用，仅保存索引与计划数据")
     p.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
     args=p.parse_args(argv)
     if not args.interactive and (any([args.player is not None,args.round is not None,args.at,args.start,
@@ -43,7 +44,7 @@ def arguments(argv):
         p.error("生成计划需同时给出 --player 和 --round。")
     return args
 
-def save(local,meta,plan):
+def save(local,meta,plan,*,json_only=False):
     root=setup.checked(local/"plans")
     root.mkdir(exist_ok=True)
     stem=datetime.now().strftime("%Y%m%d-%H%M%S-%f")+"-"+meta["sha256"][:8]
@@ -55,8 +56,9 @@ def save(local,meta,plan):
         stage.mkdir()
         for name,obj in [("index",meta),("plan",plan)]:
             if obj is not None:
-                page=plan_page(meta,obj) if name=="plan" else index_page(meta)
-                (stage/(name+".html")).write_text(page,encoding="utf8")
+                if not json_only:
+                    page=plan_page(meta,obj) if name=="plan" else index_page(meta)
+                    (stage/(name+".html")).write_text(page,encoding="utf8")
                 (stage/(name+".json")).write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf8")
         stage.rename(target)
     return target
@@ -88,13 +90,15 @@ def run_one(path,args,local):
     after=path.stat()
     need((after.st_size,after.st_mtime_ns)==(stat.st_size,stat.st_mtime_ns),"Demo 在解析期间发生变化，未保存计划。")
     demo_source.remember(local,meta["sha256"],path)
-    dest=save(local,meta,plan)
+    json_only=getattr(args,"json_only",False)
+    dest=save(local,meta,plan,json_only=json_only)
+    ext=".json" if json_only else ".html"
     if plan:
         print(f'{plan["player"]["name"]}　第 {number} 回合　{len(plan["kills"])} 杀　'
               f'{len(plan["shots"])} 个镜头　{len(plan["takes"])} 条素材需求')
-        print("计划",dest/"plan.html")
+        print("计划",dest/("plan"+ext))
     else:
-        print("索引",dest/"index.html")
+        print("索引",dest/("index"+ext))
     print("仅生成本地文件，未启动游戏、HLAE 或录制。")
 
 def main(argv):

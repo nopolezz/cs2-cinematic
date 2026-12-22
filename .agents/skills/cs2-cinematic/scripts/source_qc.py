@@ -66,6 +66,13 @@ def evaluate(m,start,end,kind,flash_windows=()):
     for lo,hi in runs(v["panel"][ix],math.ceil(.10*fps)):
         flag("panel",start+lo,start+hi,"review" if kind in ("pov","unknown") else "error")
     # A persistent wide text strip is a review lead, not a proven spectator UI.
+    if "echo" in v and kind=="pov":
+        echo=v["echo"][detail]
+        moving=v["mad"][at]>.45
+        for j in range(0,len(at)-11,6):
+            if np.count_nonzero((echo[j:j+12]>.22)&moving[j:j+12])>=9:
+                flag("edge_echo",at[j],min(end,at[j+11]+fps//24))
+                break
     tiles=v["hud"][detail]
     for j in range(0,len(tiles)-11,6):
         fixed=tiles[j:j+12].sum(axis=0)>=10

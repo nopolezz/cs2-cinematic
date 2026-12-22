@@ -153,12 +153,26 @@ def check_notes(folder, master):
     return files
 
 
+def indexed(folder, master, hashes, store=None):
+    import technique_library as library
+    index = library.load(store)
+    db = library.folder(store).parent/"成片经验"
+    row = index["films"].get(folder.name)
+    require(folder.resolve()==(db/folder.name).resolve() and row and row["master"]==master["sha256"]
+            and row["hashes"]==hashes and row["edits"] and row["edits"][-1]["frames"][1]==master["frames"]
+            and any([folder.name,i] in index["cases"].get(k,[])
+                    for i,c in enumerate(row["cases"]) for k in c["tags"]),
+            "本片风格笔记尚未进入可检索索引，请先完成经验对照并重建索引，暂缓清理。")
+    return dict(digest=index["digest"], shots=len(row["edits"]), cases=len(row["cases"]))
+
+
 def main():
     parser = argparse.ArgumentParser(description="只验收 1080p120 收藏版，或从 4K120 新建一份。不会清理工程。")
     parser.add_argument("movie", type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--output", type=Path, help="仅用于 4K120 投稿版，指定新的 1080p120 文件")
     group.add_argument("--notes", type=Path, help="核对本期三份私人风格文件和收藏版的关联")
+    parser.add_argument("--store", type=Path, help="指定个人风格库")
     args = parser.parse_args()
     try:
         source = plain(args.movie)
@@ -172,6 +186,7 @@ def main():
         report = {"master": master}
         if args.notes:
             report["notes"] = check_notes(plain(args.notes), master)
+            report["index"] = indexed(args.notes, master, report["notes"], args.store)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     except (OSError, ValueError, KeyError, TypeError, IndexError, ZeroDivisionError, sp.SubprocessError) as exc:

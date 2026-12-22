@@ -21,6 +21,7 @@ import config_guard as guard
 from config_guard import require
 import setup_env as setup
 import probes
+from startup_window import StartupWindow
 
 
 def fingerprint(path):
@@ -130,13 +131,19 @@ def job(plan,selection,override=None):
             cam=override
         keys=camera(cam["keys"],cam.get("fov_hint"),begin,end)
     seek=begin-300
-    if keys:
-        # A spectator HUD already created on seek may outlive cl_drawhud 0.
-        for event in plan.get("objectives",[]):
-            if event.get("kind")=="bomb_begindefuse":
-                start=tick(event["tick"])
-                if begin-768<=start<end:
-                    seek=min(seek,max(80,start-240))
+    # A defuse bar already present at seek can survive a spectator change.
+    # Some demos only report completion. Pre-roll before the longest possible
+    # defuse in that case, without changing the captured interval or camera.
+    objectives=plan.get("objectives",[])
+    starts=[tick(e["tick"]) for e in objectives if e.get("kind")=="bomb_begindefuse"]
+    for e in objectives:
+        if e.get("kind")=="bomb_defused":
+            done=tick(e["tick"])
+            if begin<=done and done-640<end and not any(done-640<=s<done for s in starts):
+                starts.append(done-640)
+    for start in starts:
+        if begin-768<=start<end:
+            seek=min(seek,max(80,start-240))
     data=dict(name=name.strip().lower(),rate=64,fps=take["fps"],begin=begin,end=end,
               seek=seek,keys=keys)
     pid=plan["player"].get("id","")
@@ -187,11 +194,14 @@ def launch(paths,folder,session):
         s=game_path(path)
         return '"'+s+'"' if ' ' in s else s
     flags=" ".join(session["launch_args"]).replace("-windowed","-sw")
+    # Local offline capture only. Leave the user's Steam launch options untouched.
     options=("-steam -insecure "+flags+" -afxDisableSteamStorage -condebug +sv_lan 1 "+
              "+mirv_script_load "+quoted(folder/"run.js")+" +playdemo "+quoted(folder/"match.dem"))
     guard.game_closed()
+    game=paths["cs2"]/"game/bin/win64/cs2.exe"
+    window=StartupWindow(game)
     loader=subprocess.Popen([hlae/"HLAE.exe","-customLoader","-autoStart","-noGui",
-        "-programPath",paths["cs2"]/"game/bin/win64/cs2.exe",
+        "-programPath",game,
         "-hookDllPath",hlae/"x64/AfxHookSource2.dll","-cmdLine",options],
         cwd=hlae,env={**os.environ,"SteamAppId":"730"})
     started=time.monotonic()
@@ -200,11 +210,14 @@ def launch(paths,folder,session):
         time.sleep(.3)
     print("CS2 已启动，等待离线回放结束。",flush=True)
     while guard.game_running():
-        require(time.monotonic()-started<900,"等待超时，请退出本次 CS2 后检查待恢复会话。")
-        time.sleep(.6)
+        elapsed=time.monotonic()-started
+        require(elapsed<900,"等待超时，请退出本次 CS2 后检查待恢复会话。")
+        window.poll(elapsed)
+        time.sleep(.1 if window.status=="waiting" else .6)
     loader.wait(timeout=20)
     time.sleep(3)
     guard.game_closed()
+    return window.summary()
 
 
 def trace(log,tag,data):
@@ -351,11 +364,13 @@ def capture(args,*,override=None,expected=None,account=None):
         guard.durable_new(folder/"run.js",content.encode("ascii"))
         require(guard.active_user() and (not account or account==str(guard.active_user())),
                 "Steam 已退出或账号发生变化。")
-        launch(paths,folder,session)
+        window=launch(paths,folder,session)
     print("退出后配置核对",session["result"],flush=True)
+    print("启动窗口处理",window["status"],"尝试次数",window["attempts"],flush=True)
     events=trace(log.read_text(encoding="utf8",errors="replace"),tag,data)
     report=dict(selection=args.shot,sha256=plan["sha256"],job=data,events=events,
-                override=bool(args.camera),config=session["result"])
+                playback_requested={"cl_demo_predict":0},
+                override=bool(args.camera),config=session["result"],window=window)
     setup.commit(folder/"capture.json",json.dumps(report,ensure_ascii=False,indent=2))
     report.update(verify(media,folder/"raw/take0000",data))
     setup.commit(folder/"capture.json",json.dumps(report,ensure_ascii=False,indent=2))

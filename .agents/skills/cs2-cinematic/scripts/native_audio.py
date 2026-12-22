@@ -20,7 +20,7 @@ def merge(guards):
     return intervals
 
 
-def natural(src, edges, guards, events):
+def natural(src, edges, guards, events, measured=None):
     """Map source samples to output samples by 1x islands separated by quiet edits."""
     out_len = (len(edges)-1)*STEP
     require(len(src) == round(edges[-1]) and edges[0] == 0 and
@@ -31,6 +31,15 @@ def natural(src, edges, guards, events):
     def offset(y):
         return round(float(np.interp(y, grid, edges))-y)
 
+    measured=measured or {}
+    # A mark is a reviewed attack in the raw WAV paired with a visible output frame.
+    # Split only explicitly measured, separated attacks in genuinely slowed footage.
+    for (kind,tick,x),(attack,frame) in measured.items():
+        require(kind=="fire" and (kind,tick,x) in events and 0<=attack<len(src)
+                and 0<=frame<out_len and abs(attack-x)<=3840 and abs(frame-to_out(x))<=2400,
+                "声画标记越界或偏离真实开火太远，请重新核对原片。")
+        peak=np.max(np.abs(src[attack:min(len(src),attack+480)]))
+        require(peak>.0005, "标记处没有可用原声。")
     # Each protected interval has exactly one offset. Avoid splitting continuous sprays.
     islands = []
     for a, b in merge(guards):
@@ -38,6 +47,25 @@ def natural(src, edges, guards, events):
         if r <= l:
             continue
         d = round((a-l+b-r)/2)
+        marks=sorted((attack,frame) for (_,_,x),(attack,frame) in measured.items() if a<=x<=b)
+        if marks:
+            d=round(float(np.median([s-v for s,v in marks])))
+            if len(marks)>1 and any(abs(s-v-d)>STEP//2 for s,v in marks):
+                require(all(e in measured for e in events if a<=e[2]<=b) and
+                        all(y-x>=2400 and w-v>=y-x for (x,v),(y,w) in zip(marks,marks[1:]))
+                        and all(abs(to_out(y)-to_out(x))>=1.05*(y-x)
+                                for (x,_),(y,_) in zip(marks,marks[1:])),
+                        "连射无法安全分开，请确认每发起音和画面或减小变速。")
+                for i,(s,v) in enumerate(marks):
+                    left=max(0,v-(max(144,s-a) if i==0 else 144))
+                    right=min(out_len,v+(max(480,b-s) if i==len(marks)-1 else 1200))
+                    require(not islands or left>=islands[-1][1],"实测枪声与相邻动作重叠。")
+                    islands.append((left,right,s-v))
+                continue
+            l=min(l,min(v for _,v in marks)-96)
+            r=max(r,max(v for _,v in marks)+480)
+            l,r=max(0,l),min(out_len,r)
+        require(not islands or l>=islands[-1][1],"声画修正挤占相邻交火，请缩减慢动作。")
         islands.append((l, r, d))
     joins = []
     # Additional native-rate snippets keep long runs near the visual timeline.
@@ -109,13 +137,16 @@ def natural(src, edges, guards, events):
 
     audit = []
     for kind, tick, x in events:
-        visual = to_out(x)
+        mark=measured.get((kind,tick,x))
+        original=x
+        x,visual=mark if mark else (x,to_out(x))
         island = next(((a,b,d) for a,b,d in islands if a-1 <= visual <= b+1), None)
         require(island is not None, "事件未受原声保护。")
         a, b, d = island
         heard = x-d
         require(abs(heard-visual) <= STEP/2+1, "声音映射偏差超过半帧。")
-        audit.append(dict(kind=kind, tick=tick, source_sample=round(x),
+        audit.append(dict(kind=kind, tick=tick, source_sample=round(x), clock_sample=round(original),
+                          basis="reviewed" if mark else "tick",
                           picture_sample=round(visual), sound_sample=round(heard),
                           error_ms=round((heard-visual)/48, 4)))
     return result, dict(events=audit, joins=joins, islands=islands)
@@ -125,7 +156,8 @@ def contiguous(clips):
     groups = []
     for c in clips:
         prev = groups[-1][-1] if groups else None
-        if (prev and prev["path"] == c["path"] and prev["fps"] == c["fps"]
+        if (prev and prev.get("section")==c.get("section")
+                and prev["path"] == c["path"] and prev["fps"] == c["fps"]
                 and prev["first"]+prev["count"] == c["first"]):
             groups[-1].append(c)
         else:
@@ -167,13 +199,18 @@ def _natural_tail(src, samples, log, start):
 def group_track(src, group, *, terminal=True):
     guards, events, grids = [], [], [np.array([0.])]
     k = 0
+    measured={}
     for c in group:
         step = SR//c["fps"]
         grids.append(k+np.asarray(c["edges"][1:])*step)
         guards.extend([a+k,b+k] for a,b in c["rhythm"]["guards"])
         events.extend((name,t,k+(t-c["lo"])*SR/64) for name,t in c["rhythm"]["events"])
+        for m in c.get("post",{}).get("fires",[]):
+            require(0<=m["frame"]<c["n"] and 0<=m["sample"]<step*c["count"],"标记不在本镜内。")
+            key=("fire",m["tick"],k+(m["tick"]-c["lo"])*SR/64)
+            measured[key]=(k+m["sample"],(c["a"]-group[0]["a"]+m["frame"])*STEP)
         k += step*c["count"]
-    samples, log = natural(src, np.concatenate(grids), guards, events)
+    samples, log = natural(src, np.concatenate(grids), guards, events, measured)
     if terminal and group[-1].get("post",{}).get("tail_audio") == "natural":
         _natural_tail(src, samples, log, (group[-1]["a"]-group[0]["a"])*STEP)
     log.update(start_frame=group[0]["a"], shots=[c["shot"] for c in group],
@@ -242,8 +279,11 @@ def duck_replays(groups, chunks, logs):
     by_tick = {}
     for i, (clips, log) in enumerate(zip(groups, logs)):
         # Prefer the angle inside an uninterrupted spray over a time-shifted insert.
-        follows = i > 0 and abs(groups[i-1][-1]["hi"]-clips[0]["lo"]) <= 1
-        leads = i+1 < len(groups) and abs(clips[-1]["hi"]-groups[i+1][0]["lo"]) <= 1
+        section = clips[0].get("section")
+        follows = (i > 0 and groups[i-1][-1].get("section")==section
+                   and abs(groups[i-1][-1]["hi"]-clips[0]["lo"]) <= 1)
+        leads = (i+1 < len(groups) and groups[i+1][0].get("section")==section
+                 and abs(clips[-1]["hi"]-groups[i+1][0]["lo"]) <= 1)
         for e in log["events"]:
             if e["kind"] != "fire":
                 continue
@@ -251,7 +291,7 @@ def duck_replays(groups, chunks, logs):
             c = next(c for c in clips if c["lo"] <= t < c["hi"])
             perspective = c.get("post", {}).get("replay_audio") == "perspective"
             rank = (not perspective, bool(c["hits"]), c["kind"] == "pov", int(follows)+int(leads), -i)
-            by_tick.setdefault(t, []).append((rank, i, e, perspective))
+            by_tick.setdefault((section,t), []).append((rank, i, e, perspective))
     for entries in by_tick.values():
         owner = max(entries, key=lambda x: x[0])[1]
         for _, i, e, perspective in entries:

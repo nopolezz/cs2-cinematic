@@ -57,7 +57,9 @@ def plate(media,work,ic,probe=False):
     out=work/("%03d.mp4"%i)
     flight=is_flight(c["kind"],c.get("post"))
     # The wider POV matches expose the same small replay label as first person.
-    opt=["-vf","delogo=x=1751:y=7:w=163:h=24"] if c["kind"]=="pov" or flight else []
+    # Keep legacy footage repair until the *raw* take was checked for the TrueView row.
+    repair=(c["kind"]=="pov" or flight) and c.get("trueview_hidden") is not True
+    opt=["-vf","delogo=x=1751:y=7:w=163:h=24"] if repair else []
     pre=[ff,"-v","error","-xerror","-ss",str(c["first"]/c["fps"]),"-threads","4","-i",src,
          "-frames:v",str(c["count"]),*opt,"-an","-pix_fmt","yuv420p","-f","rawvideo","-"]
     pop=next(iter(c["moments"].values()),-1) if c["kind"]=="flash_low" else -1
@@ -226,7 +228,8 @@ def audio(media,work,report):
             part=stretch(src[:samples],edges,c["n"]*400).copy()
         # Keep the signal continuous across neighbouring cuts from the same take.
         previous=groups[i-1][-1] if i else None
-        if previous and previous["path"]==c["path"] and previous["first"]+previous["count"]==c["first"]:
+        if (previous and previous.get("section")==c.get("section") and previous["path"]==c["path"]
+                and previous["first"]+previous["count"]==c["first"]):
             pad=96
             before=chunks[-1][-pad:].copy()
             after=part[:pad].copy()
@@ -267,20 +270,20 @@ def audio(media,work,report):
         f.writeframes(np.rint(track*32767).astype("<i2").tobytes())
     if native:
         save(work/"sync.json",dict(sample_rate=48000,groups=audit,
-             note="按素材原点和 Demo 事件计算的音画时间映射，不含游戏引擎、录制和播放设备延迟。"))
+             note="tick 为事件映射，reviewed 为复看标记，均需回听成片，不含播放设备延迟。"))
 
 
-def overlays(media,work,entries,args,inputs,fx,first=2,offset=0):
+def overlays(media,work,entries,args,inputs,fx,first=2,offset=0,layers=None):
     for i,entry in enumerate(entries):
-        path=work/(entry["kind"]+".mov")
-        if not path.exists() or (entry["kind"]=="card" and args.card_layer):
+        path=layers[i] if layers is not None else work/(entry["kind"]+".mov")
+        if layers is None and (not path.exists() or (entry["kind"]=="card" and args.card_layer)):
             path=layer(media,work,entry,args)
         inputs+=["-i",path]
         n,at=entry["n"],entry["start"]
         is_card=entry["kind"]=="card"
         selector="select='lt(n,132)*lt(mod(n,3),2)+between(n,132,213)+gte(n,544)'," if is_card else ""
         source=226 if is_card else 240 if entry["kind"]=="multikill" else 384
-        if is_card and getattr(args,"phases",None):
+        if is_card and (entry["style"].get("phases") if layers is not None else getattr(args,"phases",None)):
             selector,source="",600
         # Rescale only the overlay time. Do not hold a title on top of later scenes.
         skip=max(0,offset-at)
@@ -302,11 +305,12 @@ def combine(media,dest,work,report,args,receipts):
     inputs=["-f","concat","-safe","1","-i",listing.name,"-i","sound.wav"]
     fx=[f"[0:v]settb=1/120,setpts=N,setsar=1,unsharp=5:5:0.30:3:3:0,fade=t=out:s={frames-fade}:n={max(1,fade-1)}[v0]"]
     overlays(media,work,report["overlays"],args,inputs,fx)
+    fx.append(f"[v{len(report['overlays'])}]"+BT709+"[delivery]")
     out=work/"final.mp4"
     sp.run([media/"ffmpeg.exe","-v","error","-xerror",*inputs,"-filter_complex_threads","7",
-            "-filter_complex",";".join(fx),"-map",f"[v{len(report['overlays'])}]","-map","1:a:0",
+            "-filter_complex",";".join(fx),"-map","[delivery]","-map","1:a:0",
             "-c:v","libx264","-threads","16","-preset","fast","-crf","13","-g","240",
-            "-pix_fmt","yuv420p","-r","120","-c:a","aac","-b:a","320k","-movflags","+faststart",out],
+            "-pix_fmt","yuv420p","-r","120","-c:a","aac","-b:a","320k",*DELIVERY,"-movflags","+faststart",out],
             cwd=work,check=True,timeout=3600)
     qc=verify(media,out,report)
     if report.get("rhythm"):
@@ -334,11 +338,21 @@ def combine(media,dest,work,report,args,receipts):
     save(dest/"qc.json",qc)
 
 
-def verify(media,out,report):
+BT709="setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+DELIVERY=["-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709",
+          "-color_range","tv","-movie_timescale","48000"]
+
+
+def verify(media,out,report,size=(1920,1080)):
     streams=info(media,out)
     v=next(s for s in streams if s["codec_type"]=="video")
     a=next(s for s in streams if s["codec_type"]=="audio")
-    require((v["width"],v["height"],int(v["nb_frames"]))==(1920,1080,report["frames"]) and
+    require(all(v.get(k)=="bt709" for k in ("color_space","color_transfer","color_primaries"))
+            and v.get("color_range")=="tv" and v["pix_fmt"] in ("yuv420p","yuv420p10le")
+            and a.get("codec_name")=="aac" and a.get("channels")==2,
+            "交付文件规格异常 "+str([v.get(k) for k in ("color_space","color_transfer","color_primaries",
+             "color_range","pix_fmt")]+[a.get("codec_name"),a.get("channels")]))
+    require((v["width"],v["height"],int(v["nb_frames"]))==(*size,report["frames"]) and
             Fraction(v["avg_frame_rate"])==Fraction(v["r_frame_rate"])==120,"输出画幅、帧率或帧数异常。")
     require(abs(float(a["duration"])-report["frames"]/120)<=1/120 and a["sample_rate"]=="48000",
             "输出音画时长误差超过一帧。")
@@ -351,9 +365,9 @@ def verify(media,out,report):
             for i,p in enumerate(pts)),"输出存在时间戳跳变。")
     sp.run([media/"ffmpeg.exe","-v","error","-xerror","-i",out,"-map","0:v","-map","0:a",
             "-f","null","-"],check=True,timeout=1200)
-    return dict(frames=len(pts),cfr=120,size=[1920,1080],video_seconds=float(v["duration"]),
+    return dict(frames=len(pts),cfr=120,size=list(size),video_seconds=float(v["duration"]),
                 audio_seconds=float(a["duration"]),audio_rate=48000,shutter=report.get("shutter",270),
-                decode="pass",kills=report["kills"],clips=len(report["clips"]))
+                color="bt709/tv",pixel_format=v["pix_fmt"],decode="pass",kills=report["kills"],clips=len(report["clips"]))
 
 
 def render(media,dest,report,args):

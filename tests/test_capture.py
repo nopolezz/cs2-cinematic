@@ -99,6 +99,18 @@ class Capture(unittest.TestCase):
             with self.assertRaises(ValueError):
                 c.job(fixture(),key)
 
+    def test_defuse_preroll(self):
+        for third in (False,True):
+            p=fixture(third)
+            p["objectives"]=[dict(kind="bomb_defused",tick=1000)]
+            job=c.job(p,"S01")
+            self.assertEqual((job["seek"],job["begin"],job["end"]),(120,500,565))
+            p["objectives"].append(dict(kind="bomb_begindefuse",tick=410))
+            self.assertEqual(c.job(p,"S01")["seek"],170)
+            for done in (499,1300):
+                p["objectives"]=[dict(kind="bomb_defused",tick=done)]
+                self.assertEqual(c.job(p,"S01")["seek"],200)
+
     def test_reject_bad_inputs(self):
         for value in [float("nan"),True,"90;quit",999999]:
             p=fixture(True)
@@ -136,18 +148,56 @@ class Capture(unittest.TestCase):
         proc=subprocess.run(["node","-"],input=(SIM+js+DRIVE).encode(),capture_output=True,timeout=10,check=True)
         cmds,log=json.loads(proc.stdout)
         self.assertEqual(cmds[-1],"quit")
+        seek=cmds.index("demo_gototick "+str(data["seek"]))
+        prediction="cl_demo_predict 0"
+        self.assertEqual(cmds[:seek].count(prediction),1)
+        self.assertEqual(cmds[seek+1],prediction)
+        self.assertNotIn("cl_demo_predict 1"," ".join(cmds))
+        self.assertLess(cmds.index("mirv_endofmatch 0"),seek)
+        self.assertGreater(cmds.index("mirv_endofmatch 1"),seek)
+        self.assertNotIn("snd_"," ".join(cmds))
         self.assertNotIn('";quit',"".join(cmds))
         if missing:
+            self.assertEqual(cmds.count(prediction),2)
             self.assertNotIn("mirv_streams record start",cmds)
             self.assertIn("ABORT",log)
         else:
             self.assertEqual(cmds.count("mirv_streams record start"),1)
             self.assertEqual(cmds.count("mirv_streams record end"),1)
+            start=cmds.index("mirv_streams record start")
+            self.assertLess(cmds.index("mirv_streams record end"),cmds.index("mirv_endofmatch 1"))
+            hud="cl_drawhud 0" if third else "cl_draw_only_deathnotices 1"
+            hud_at=next(i for i,x in enumerate(cmds) if hud in x)
+            self.assertEqual(cmds[hud_at+1:start].count(prediction),1)
+            self.assertNotIn(prediction,cmds[start:])
+            self.assertEqual(cmds.count(prediction),3)
+            self.assertLess(seek,hud_at)
+            if not third:
+                self.assertNotIn("cl_drawhud 0"," ".join(cmds))
+            row="mirv_panorama panelStyle panelId=trueview_row opacity=0"
+            self.assertIn(row,cmds[:seek])
+            self.assertIn(row,cmds[hud_at+1:start])
+            self.assertNotIn(row,cmds[start:])
+            for panel in ("CSGOHudHintText","CSGOHudProgressBar","CSGOHudWinPanel"):
+                hide="mirv_panorama panelStyle panelClassName="+panel+" opacity=0"
+                self.assertIn(hide,cmds[:seek])
+                self.assertIn(hide,cmds[hud_at+1:start])
+                self.assertNotIn(hide,cmds[start:])
             self.assertIn("spec_show_xray 1",cmds[-2])
             c.trace(log,"TEST",data)
 
     def test_pov(self):
         self.simulate(False)
+
+    @unittest.skipUnless(shutil.which("node"),"JS simulation needs Node")
+    def test_prediction_is_only_changed_in_demo_playback(self):
+        data=c.job(fixture(False),"S01")
+        js=c.script(data,dict(enter="",leave=""),Path("C:/cine/test"),"TEST")
+        outside=SIM.replace("isPlayingDemo:()=>true","isPlayingDemo:()=>false")
+        proc=subprocess.run(["node","-"],input=(outside+js+DRIVE).encode(),
+                            capture_output=True,timeout=10,check=True)
+        cmds,_=json.loads(proc.stdout)
+        self.assertEqual(cmds,[])
 
     def test_camera(self):
         self.simulate(True)

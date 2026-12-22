@@ -38,6 +38,21 @@ def hud_tiles(frames):
     return np.stack(masks,axis=1)
 
 
+def edge_echo(luma):
+    """Look for a second displaced copy of edges across several image regions."""
+    # Opposite edges at a wall and a single repeated texture are poor evidence.
+    g=np.diff(luma.astype(np.float32),axis=2)
+    g=np.where(np.abs(g)>14,g,0)
+    bands=np.array_split(g,4,axis=1)
+    scores=[]
+    for band in bands:
+        norm=np.maximum(1,np.sum(band*band,axis=(1,2)))
+        scores.append(np.stack([np.sum(band[:,:,d:]*band[:,:,:-d],axis=(1,2))/norm
+                                for d in range(2,13)],axis=1))
+    curves=np.median(np.stack(scores),axis=0)
+    return np.max(curves[:,1:-1]-.5*(curves[:,:-2]+curves[:,2:]),axis=1)
+
+
 def frame_stats(z,first,rate,previous):
     y=z[:,:57600].reshape(-1,180,320)
     u,v=z[:,57600:].reshape(-1,2,90,160).transpose(1,0,2,3)
@@ -51,7 +66,7 @@ def frame_stats(z,first,rate,previous):
     a=y[use,32:148,48:272].astype(np.int16)
     lap=4*a[:,1:-1,1:-1]-a[:,2:,1:-1]-a[:,:-2,1:-1]-a[:,1:-1,2:]-a[:,1:-1,:-2]
     chroma=np.hypot(u[use].astype(np.float32)-128,v[use].astype(np.float32)-128)
-    detail=dict(frame=first+np.flatnonzero(use),sharp=lap.var(axis=(1,2)),hud=hud_tiles(y[use]),
+    detail=dict(echo=edge_echo(a),frame=first+np.flatnonzero(use),sharp=lap.var(axis=(1,2)),hud=hud_tiles(y[use]),
                 gradient=np.abs(np.diff(a,axis=2)).mean(axis=(1,2)),
                 chroma=chroma.mean(axis=(1,2)))
     return {**full,**detail},small[-1:].copy()

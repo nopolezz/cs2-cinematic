@@ -86,7 +86,8 @@ def size(jobs,demosize):
 
 def save(folder,report):
     setup.commit(folder/"batch.json",json.dumps(report,indent=2,ensure_ascii=False,allow_nan=False))
-    setup.commit(folder/"index.html",page(report))
+    if not report.get("json_only"):
+        setup.commit(folder/"index.html",page(report))
 
 def finish_warnings(local,cfg):
     """Test the same GPU path as rendering. Capture remains usable on a separate machine."""

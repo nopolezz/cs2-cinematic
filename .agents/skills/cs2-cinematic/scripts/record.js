@@ -3,6 +3,19 @@
 const cfg = /*JOB*/null;
 const log = msg => mirv.message(cfg.tag+" "+msg+"\n");
 const cmd = text => mirv.exec(text);
+// Offline playback only. Seeking can reset prediction before spectator selection.
+// This process exits after one take. Never force a guessed value on normal play.
+const disablePrediction = () => cmd("cl_demo_predict 0");
+let demoReady=false, seekReady=false;
+// HLAE styles apply to existing Panorama panels in this offline process only.
+// Seeking or changing spectator mode can recreate the HUD. Never mute game audio.
+function hideOverlays(){
+    // TrueView is a status row, independent of the native kill feed.
+    cmd("mirv_panorama panelStyle panelId=trueview_row opacity=0");
+    for(const name of ["CSGOHudHintText","CSGOHudProgressBar","CSGOHudWinPanel"]){
+        cmd("mirv_panorama panelStyle panelClassName="+name+" opacity=0");
+    }
+}
 const get = h => mirv.getEntityFromIndex(mirv.getHandleEntryIndex(h));
 function steam(c){
     try {
@@ -73,13 +86,23 @@ mirv.events.clientFrameStageNotify.on("cine.control",e=>{
     const t=mirv.getDemoTick();
     if(t===undefined||t===last) return;
     last=t;
+    if(!demoReady){
+        disablePrediction();
+        demoReady=true;
+    }
     if(phase===0 && t>75){
         phase=1;
+        cmd("mirv_endofmatch 0");
+        hideOverlays();
         log("SEEK "+cfg.seek);
         cmd("demo_gototick "+cfg.seek);
         return;
     }
     if(phase===1 && t>=cfg.seek && t<cfg.begin){
+        if(!seekReady){
+            disablePrediction();
+            seekReady=true;
+        }
         if(!slot){
             for(let i=1;i<=64;i++){
                 const c=mirv.getEntityFromIndex(i);
@@ -111,12 +134,15 @@ mirv.events.clientFrameStageNotify.on("cine.control",e=>{
         cmd("demoui; "+hud+(cfg.enter?"; "+cfg.enter:"")+
             "; mirv_streams record screen enabled 1; mirv_streams settings edit afxDefault settings afxFfmpegYuv420p"+
             '; mirv_streams record name "' + cfg.out + '"; mirv_streams record fps '+cfg.fps);
+        hideOverlays();
     }
     if(phase===2 && cfg.keys.length && t>=cfg.seek+56 && t<cfg.begin && t%20===0 && !locked()) cmd("spec_mode 4");
     if(phase<3 && t>=cfg.begin){
         if(phase!==2 || !locked() || t>cfg.begin+4) return finish(t,"ABORT");
         phase=3;
         log("START "+t);
+        disablePrediction();
+        hideOverlays();
         cmd("mirv_streams record start");
     }
     if(phase===3){
@@ -124,6 +150,7 @@ mirv.events.clientFrameStageNotify.on("cine.control",e=>{
         if(!locked()) return finish(t,"LOST");
     }
     if(phase===4 && t>=exitAt){
+        cmd("mirv_endofmatch 1");
         if(restore) cmd(reset);
         phase=5;
         log("EXIT");
