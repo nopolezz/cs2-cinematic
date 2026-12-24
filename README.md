@@ -3,7 +3,7 @@
 <p align="center">把 CS2 比赛录像拖进 Codex，用中文说出想看的镜头。<br>从找高光、设计运镜到离线录制和剪辑，交付一支 120 fps 的集锦。</p>
 
 <p align="center">
-  <a href="https://github.com/nopolezz/cs2-cinematic/archive/refs/heads/main.zip"><strong>下载完整项目 ZIP</strong></a> ·
+  <a href="https://github.com/nopolezz/cs2-cinematic/releases/download/v0.15.0/cs2-cinematic-main.zip"><strong>下载完整项目 ZIP</strong></a> ·
   <a href="#第一次使用">第一次使用</a> ·
   <a href="#选一种剪法">选一种剪法</a> ·
   <a href="#跟着剪一支集锦">跟着剪一支集锦</a> ·
